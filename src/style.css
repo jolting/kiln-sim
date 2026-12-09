@@ -1,0 +1,155 @@
+/* The page around the printer. Copyright (C) 2026 Hunter Laux. GNU GPLv3. */
+
+:root {
+  --page: #161a20;
+  --line: #2a303b;
+  --ink: #e5e9f0;
+  --ink-2: #9aa5b8;
+  --accent: #88c0d0;
+  --warn: #ebcb8b;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--page);
+  color: var(--ink);
+  font: 15px/1.4 'Noto Sans', system-ui, sans-serif;
+}
+.top {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.top h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.printer-name {
+  color: var(--accent);
+}
+.hint {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 46%);
+  height: calc(100% - 49px);
+}
+.view-box {
+  position: relative;
+  min-height: 0;
+}
+#view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+#view:active {
+  cursor: grabbing;
+}
+.readout {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(22, 26, 32, 0.82);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.readout div {
+  display: grid;
+  grid-template-columns: 130px 92px auto;
+  gap: 8px;
+  align-items: baseline;
+}
+.readout span {
+  color: var(--ink-2);
+}
+.readout small {
+  color: var(--ink-2);
+}
+.readout .over b {
+  color: var(--warn);
+}
+.orbit-hint {
+  position: absolute;
+  right: 16px;
+  bottom: 10px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  pointer-events: none;
+}
+.screen-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 16px;
+  border-left: 1px solid var(--line);
+  background: #1a1e25;
+}
+.device {
+  --scale: 1;
+  width: calc(832px * var(--scale));
+}
+.bezel {
+  width: 832px;
+  height: 512px;
+  padding: 16px;
+  border-radius: 22px;
+  background: linear-gradient(160deg, #2b2f36, #121418);
+  box-shadow:
+    0 0 0 1px #3a3f48 inset,
+    0 18px 40px rgba(0, 0, 0, 0.45);
+  transform: scale(var(--scale));
+  transform-origin: top left;
+}
+.screen-note {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: center;
+}
+body.dropping::after {
+  content: 'Drop to add the G-code to the printer';
+  position: fixed;
+  inset: 12px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 16px;
+  background: rgba(22, 26, 32, 0.75);
+  font-size: 20px;
+  z-index: 10;
+}
+@media (max-width: 900px) {
+  .stage {
+    grid-template-columns: 1fr;
+    grid-template-rows: 55vh auto;
+    height: auto;
+  }
+  .screen-col {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kiln printer simulator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>Kiln printer simulator</h1>
+      <span id="printer-name" class="printer-name"></span>
+      <span class="hint">Drop a .gcode file anywhere to add it</span>
+    </header>
+    <main id="stage" class="stage">
+      <div class="view-box">
+        <canvas id="view" aria-label="3D view of the printer"></canvas>
+        <div id="readout" class="readout" aria-live="off"></div>
+        <p class="orbit-hint">Drag to orbit, scroll to zoom, right-drag to pan</p>
+      </div>
+      <aside class="screen-col" aria-label="Printer touchscreen">
+        <div id="device" class="device">
+          <div class="bezel"><div id="screen"></div></div>
+        </div>
+        <p class="screen-note">The printer's touchscreen, laid out after HelixScreen. It talks to the simulated printer through the same objects Moonraker serves.</p>
+      </aside>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
