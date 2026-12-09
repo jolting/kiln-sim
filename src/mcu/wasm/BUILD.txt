@@ -1,0 +1,2 @@
+Klipper v0.13.0-812-gad3224796 (2026-12-09),
+simulator target with mcu/board/, 1857 lines of tables, emcc 4.0.21 (d6f42310010ddec0753a69bab01a4b33aae255b7)

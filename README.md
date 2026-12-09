@@ -68,9 +68,43 @@ source ~/.local/emsdk/emsdk_env.sh   # Emscripten 4.x
 KILN=~/workspace/kiln-c5-integration3 motor/build.sh
 ```
 
+## Klipper's MCU code in WebAssembly
+
+`mcu/`: Klipper's firmware sources (by default the Klipper tree of a Kiln
+OS checkout, with Kiln's patches) built for WebAssembly with this repo's
+board layer (`mcu/board/`) in place of Klipper's simulator target stubs:
+
+- a virtual clock, event driven: when nothing is due it jumps to the next
+  timer, so every timer runs on its scheduled tick; reading the clock
+  costs a sixteenth of a tick (busy waits end); it never runs past the
+  time the host granted, and yields to JavaScript there (Asyncify);
+- the serial port as byte queues the host fills and drains;
+- STM32-style pin names (PA0-PK15); output changes come out as events
+  with their clock, inputs and ADC readings are what the host sets.
+
+`mcu/build.sh` links the Klipper tree's tracked files into `build/mcu/`,
+lets Klipper's own native build make the command tables and the data
+dictionary, then compiles the same sources with Emscripten
+(`src/mcu/wasm/`).
+
+Run it under a real klippy:
+
+```sh
+cd mcu/harness
+STEP_DIR=PA0:PA1,PA3:PA4,PA6:PA7 MCU_STATS=/tmp/mcu.json python3 pty_bridge.py /tmp/kiln-sim-mcu &
+python3 ../../build/mcu/tree/klippy/klippy.py test.cfg -a /tmp/kiln-sim-uds
+```
+
+First result: klippy identifies and configures it (126 commands, 1024
+moves); X +50 then Y +50 mm on CoreXY gives motor A exactly 8000 steps
+(100 mm of belt), motor B a net 0, Z +2 mm exactly 800; the firmware's
+clock stays on wall time.
+
 ## Next
 
-- Klipper's own Python host code under Pyodide.
+- Klippy itself under Pyodide, talking to this firmware in the page (its
+  reactor needs greenlet, which Pyodide doesn't have, and its serial
+  queue a thread).
 - A WebSocket transport, so the screen can drive a real printer.
 
 ## License
