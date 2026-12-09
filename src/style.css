@@ -101,9 +101,9 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 14px;
   padding: 16px;
+  overflow: hidden auto;
   border-left: 1px solid var(--line);
   background: #1a1e25;
 }
@@ -152,4 +152,139 @@ body.dropping::after {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
+}
+
+/* the motor model */
+.lab {
+  position: relative;
+  width: 100%;
+  max-width: 832px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #1f242c;
+}
+.lab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lab h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.lab-what,
+.lab-status {
+  margin: 6px 0 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+  max-width: 75ch;
+}
+.lab-status {
+  margin: 8px 0 6px;
+  color: var(--ink);
+}
+.lab-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #161a20;
+}
+.lab-seg button,
+.lab-btn {
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 12px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.lab-seg button.on {
+  background: #2e3440;
+  color: var(--accent);
+  font-weight: 600;
+}
+.lab-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lab-btn {
+  background: #2e3440;
+  color: var(--ink);
+}
+.lab-btn.primary {
+  background: var(--accent);
+  color: #161a20;
+  font-weight: 600;
+}
+.lab button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.lab-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+.lab-stats div {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+}
+.lab-stats b {
+  font-size: 18px;
+}
+.lab-stats span {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.lab-fault {
+  grid-column: 1 / -1;
+  color: #f0a7ad;
+}
+.lab-fig {
+  margin: 0 0 8px;
+}
+.lab-fig figcaption {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-2);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.lab-legend i,
+.lab-tip i {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  margin: 0 5px 2px 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+.lab-tip i {
+  margin-left: 0;
+}
+.lab-fig canvas {
+  display: block;
+  width: 100%;
+  height: 120px;
+  cursor: crosshair;
+}
+.lab-tip {
+  position: absolute;
+  z-index: 3;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #2e3440;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
 }

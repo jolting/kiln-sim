@@ -11,6 +11,7 @@ import { SimMoonraker } from './sim/moonraker';
 import { SimPrinter } from './sim/printer';
 import { PROFILES, PrinterProfile } from './sim/profiles';
 import { calibrationCube, spiralVase } from './sim/samples';
+import { MotorLab } from './motor/motorlab';
 import { PrinterScene } from './view/scene';
 
 const SPEEDS = [1, 5, 20, 100];
@@ -59,6 +60,8 @@ const panel = new Panel(screenHost, moon, {
   },
 });
 
+new MotorLab(document.querySelector('.screen-col') as HTMLElement, () => printer);
+
 const title = document.getElementById('printer-name') as HTMLElement;
 function updateTitle(): void {
   title.textContent = profile.name;
@@ -106,8 +109,8 @@ const device = document.getElementById('device') as HTMLElement;
 function layout(): void {
   const r = canvas.parentElement!.getBoundingClientRect();
   scene.resize(Math.max(1, r.width), Math.max(1, r.height));
-  const col = device.parentElement!.getBoundingClientRect();
-  const scale = Math.min(1, (col.width - 32) / 832);
+  const col = device.parentElement!;
+  const scale = Math.min(1, (col.clientWidth - 32) / 832);
   device.style.setProperty('--scale', String(scale));
   device.style.height = `${(480 + 32) * scale}px`;
 }

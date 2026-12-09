@@ -51,11 +51,25 @@ and the simulation speed at load; the touchscreen's Settings change both.
   rates and, on the Creator 5, the belt speed against Kiln's open-loop
   speed cap.
 
+## The motor model
+
+`src/motor/`: Kiln OS's step glue simulation (the glue, SimpleFOC and the
+hybrid stepper model; `klipper/creator5/motor/sim` in Kiln OS), compiled
+unmodified to WebAssembly by `motor/build.sh`, with the Creator 5 board's
+22.08 V limit. The panel under the touchscreen runs it on the next 1.5 s
+of one CoreXY motor's motion (A = X + Y, B = X − Y), with a lead-in from
+rest and a lead-out to rest shaded on the charts, or on a test move (50 mm
+at 150 mm/s, out and back: 13.2 / 55.3 µm rms / max error, 1.50 A peak,
+the native simulation's figures within a micron). `src/motor/wasm/BUILD.txt`
+names the Kiln OS commit it was built from. To rebuild:
+
+```sh
+source ~/.local/emsdk/emsdk_env.sh   # Emscripten 4.x
+KILN=~/workspace/kiln-c5-integration3 motor/build.sh
+```
+
 ## Next
 
-- Kiln's motor simulation (SimpleFOC, the step glue, the hybrid stepper
-  model; `klipper/creator5/motor/sim` in Kiln OS) compiled to WebAssembly,
-  with charts of the winding currents and position error during a print.
 - Klipper's own Python host code under Pyodide.
 - A WebSocket transport, so the screen can drive a real printer.
 

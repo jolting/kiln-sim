@@ -1,0 +1,3 @@
+Built from Kiln OS 0b4f298 (2026-12-09),
+SimpleFOC: Arduino-FOC 8ff36c4,
+Arduino-FOC-drivers 8f0a696, emcc 4.0.21 (d6f42310010ddec0753a69bab01a4b33aae255b7)
