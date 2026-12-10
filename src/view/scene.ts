@@ -3,7 +3,8 @@
 //
 // Coordinates: printer X -> three x, printer Y -> three -z, printer Z ->
 // three y (up). The nozzle stays at a fixed height; the bed sits Z below
-// it, carrying the printed part.
+// it, carrying the printed part. The Creator 5 Pro has its own detailed
+// model (creator5.ts); other printers get the generic one here.
 //
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
@@ -11,6 +12,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Deposit, SimPrinter } from '../sim/printer';
+import { Creator5Model } from './creator5';
 
 const LINE_W = 0.45;
 const LINE_H = 0.2;
@@ -44,6 +46,8 @@ export class PrinterScene {
   private pulleys: THREE.Group[] = [];
   private belts!: THREE.LineSegments;
   private printer!: SimPrinter;
+  private model: Creator5Model | null = null; // a printer-specific model
+  private userMoved = false; // the camera was moved by the user
   private nozzleY = 0;
   // extruded lines
   private lines!: THREE.InstancedMesh;
@@ -63,6 +67,7 @@ export class PrinterScene {
     this.camera = new THREE.PerspectiveCamera(40, 1, 1, 5000);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
+    this.controls.addEventListener('start', () => (this.userMoved = true));
     this.scene.add(this.root);
     const hemi = new THREE.HemisphereLight(0xdfe6f0, 0x2a2f38, 1.1);
     this.scene.add(hemi);
@@ -82,6 +87,8 @@ export class PrinterScene {
     this.beam = new THREE.Group();
     this.head = new THREE.Group();
     this.pulleys = [];
+    this.model = null;
+    this.userMoved = false;
     this.build();
     this.resetPart();
     this.frameCamera();
@@ -98,6 +105,29 @@ export class PrinterScene {
   }
 
   private build(): void {
+    if (this.printer.profile.id === 'creator5pro') this.buildCreator5();
+    else this.buildGeneric();
+    // the extruded part
+    this.active = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.mat(this.filamentColor, { roughness: 0.5 }));
+    this.active.visible = false;
+    this.part.add(this.active);
+  }
+
+  private buildCreator5(): void {
+    const m = new Creator5Model(this.printer.profile);
+    this.model = m;
+    this.nozzleY = m.nozzleY;
+    this.bed = m.bed;
+    this.beam = m.beam;
+    this.head = m.head;
+    this.bedHeat = m.bedHeat;
+    this.nozzleTip = m.nozzleTip;
+    this.fanBlades = m.fanBlades;
+    this.bed.add(this.part);
+    this.root.add(m.root);
+  }
+
+  private buildGeneric(): void {
     const p = this.printer.profile;
     const [x0, y0] = [p.min[0], p.min[1]];
     const [x1, y1, zMax] = p.max;
@@ -179,10 +209,6 @@ export class PrinterScene {
     beltGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(8 * 2 * 3), 3));
     this.belts = new THREE.LineSegments(beltGeom, new THREE.LineBasicMaterial({ color: 0x0b0c0f }));
     this.root.add(this.belts);
-    // the extruded part
-    this.active = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.mat(this.filamentColor, { roughness: 0.5 }));
-    this.active.visible = false;
-    this.part.add(this.active);
   }
 
   private buildHead(railY: number): void {
@@ -218,13 +244,19 @@ export class PrinterScene {
     this.head.add(fan);
   }
 
+  // From the front left, a little above, far enough out that the whole
+  // printer (its bounding sphere) fits the view
   private frameCamera(): void {
-    const p = this.printer.profile;
-    const cx = (p.min[0] + p.max[0]) / 2;
-    const cz = -(p.min[1] + p.max[1]) / 2;
-    const size = Math.max(p.max[0] - p.min[0], p.max[2]);
-    this.controls.target.set(cx, this.nozzleY * 0.72, cz);
-    this.camera.position.set(cx + size * 0.95, this.nozzleY * 1.32, cz + size * 1.85);
+    this.root.updateMatrixWorld(true);
+    const sphere = new THREE.Box3().setFromObject(this.root).getBoundingSphere(new THREE.Sphere());
+    const vfov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+    const dist = (sphere.radius / Math.sin(Math.min(vfov, hfov) / 2)) * 0.9;
+    const dir = new THREE.Vector3(-0.5, 0.45, 1).normalize();
+    this.controls.target.copy(sphere.center);
+    this.camera.position.copy(sphere.center).addScaledVector(dir, dist);
+    this.camera.far = Math.max(5000, dist * 4);
+    this.camera.updateProjectionMatrix();
     this.controls.update();
   }
 
@@ -314,23 +346,26 @@ export class PrinterScene {
     } else this.active.visible = false;
     // moving parts
     this.bed.position.y = this.nozzleY - pos[2];
-    this.beam.position.z = -pos[1];
-    this.head.position.set(pos[0], this.nozzleY, -pos[1]);
+    if (this.model) this.model.update(pos, dt, pr);
+    else {
+      this.beam.position.z = -pos[1];
+      this.head.position.set(pos[0], this.nozzleY, -pos[1]);
+    }
     // heat glow
     const bedHot = Math.max(0, Math.min(1, (pr.bed.temperature - 35) / 70));
     this.bedHeat.emissiveIntensity = bedHot * 0.35;
     const nozHot = Math.max(0, Math.min(1, (pr.extruder.temperature - 60) / 180));
     this.nozzleTip.emissiveIntensity = nozHot * 1.2;
     // fan and pulleys (A = X + Y, B = X - Y, turns over the rotation distance)
-    this.fanBlades.rotation.y += dt * pr.fanSpeed * 40;
+    this.fanBlades.rotation.y += dt * (pr.fanSpeed ?? 0) * 40;
     const rd = pr.profile.rotationDistance.ab;
     const a = ((pos[0] + pos[1]) / rd) * Math.PI * 2;
     const b = ((pos[0] - pos[1]) / rd) * Math.PI * 2;
-    if (this.pulleys.length === 2) {
+    if (!this.model && this.pulleys.length === 2) {
       this.pulleys[0].rotation.y = a;
       this.pulleys[1].rotation.y = b;
     }
-    this.updateBelts(pos[0], pos[1]);
+    if (!this.model) this.updateBelts(pos[0], pos[1]);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
@@ -366,5 +401,6 @@ export class PrinterScene {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.printer && !this.userMoved) this.frameCamera();
   }
 }
