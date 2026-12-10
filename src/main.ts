@@ -175,8 +175,7 @@ function frame(now: number): void {
   let simDt = emu ? 0 : dt * speed;
   if (emu && session) {
     emu.ingest(session.board.readEvents());
-    const eb = session.boards['kiln-c5-eboard'];
-    if (eb) emu.ingestEboard(eb.readEvents());
+    // the toolhead board's events come from the world (onWorld below)
     session.boards['kiln-c5-heaterboard']?.readEvents(); // drained (klippy reports the temperatures)
   }
   while (simDt > 0) {
@@ -206,13 +205,20 @@ if (emulated && emu && klippy) {
       { machine: 'kiln-c5-heaterboard', image: '/fw/heaterboard.bin', path: '/dev/kiln-heater' },
       { machine: 'kiln-c5-eboard', image: '/fw/eboard.bin', path: '/dev/kiln-eboard' },
     ],
-    config: '/config/c5-stage-b.cfg',
+    // ?config=kiln: Kiln OS's own Creator 5 config, the tool changer on
+    // (home with G28 X Y; Z can't home without a probe on Kiln's firmware)
+    config: params.get('config') === 'kiln' ? '/config/c5-kiln-toolchange-live.cfg' : '/config/c5-stage-b.cfg',
     realTime: speed === 1,
     onStage: (s) => { emuStage = s; if (s) klippy.console(s, 'response'); },
     onLog: log,
     onResponse: (s) => klippy.console(s, s.startsWith('!!') ? 'error' : 'response'),
     onStatus: (st) => { emuStage = ''; klippy.push(st); emu.applyStatus(st); },
     onExit: (r) => { emuStage = `klippy exited (${String(r)})`; },
+    onWorld: (w) => {
+      emu.ingestEboard(w.events);
+      emu.activeTool = w.tool;
+      for (const l of w.log) klippy.console(`world: ${l}`, 'response');
+    },
   }).then((s) => {
     session = s;
     klippy.time = s.time;

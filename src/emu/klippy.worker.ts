@@ -21,7 +21,8 @@ export type FromWorker =
   | { kind: 'log'; text: string }
   | { kind: 'response'; text: string }
   | { kind: 'status'; status: Record<string, Record<string, unknown>> }
-  | { kind: 'exit'; result: string };
+  | { kind: 'exit'; result: string }
+  | { kind: 'world'; events: number[][]; tool: number; log: string[] };
 
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
 let host: { gcode(l: string): void; run(c: string): Promise<unknown> } | null = null;
@@ -59,9 +60,15 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
     const wait = base.wall + (to - base.emu) * 1000 - performance.now();
     if (wait > 1) await new Promise((r) => setTimeout(r, Math.min(wait, 1000)));
   };
-  // the switches the head trips (the toolhead board's on /dev/kiln-eboard)
-  const eboard = boards.find((b) => b.path === '/dev/kiln-eboard')?.board;
-  const world = eboard ? new C5World({ main: b, eboard }) : undefined;
+  // the printer around the boards: the switches the head trips, the tool
+  // changer; the toolhead board's events go to the page from here
+  const eboard = boards.find((x) => x.path === '/dev/kiln-eboard')?.board;
+  const heater = boards.find((x) => x.path === '/dev/kiln-heater')?.board;
+  const world = eboard ? new C5World({ main: b, eboard, heater, forward: true }) : undefined;
+  if (world) {
+    setInterval(() => post({ kind: 'world', events: world.takeEboardEvents(), tool: world.heldTool(),
+                             log: world.log.splice(0) }), 50);
+  }
   host = await setupKlippyHost({
     py, boards, files: {}, pace, world,
     onResponse: (text: string) => post({ kind: 'response', text }),

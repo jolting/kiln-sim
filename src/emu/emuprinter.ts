@@ -37,6 +37,8 @@ export class EmulatedPrinter {
   private layFrom: Vec4 | null = null;
   private layE = 0;
   fanSpeed = 0;
+  // the tool on the carriage (0-3), -1 for none (the world's tool changer)
+  activeTool = -1;
   bed = { temperature: 0, target: 0 };
   extruder = { temperature: 0, target: 0 };
   // motor angles (rad), as the emulated motors report them

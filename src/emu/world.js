@@ -40,9 +40,16 @@ export class C5World {
    * @param {import('./kilnboard.js').KilnBoard} o.eboard  the toolhead board (Y switch)
    * @param {number[]} [o.origin]  where the head is at power-on (mm): the firmware can't know
    * @param {{a: number, b: number, z: number}} [o.rd]  mm per motor turn (creator5.cfg)
+   * @param {import('./kilnboard.js').KilnBoard} [o.heater]  the heater board (dock and grip switches):
+   *   without it, no tool changer
+   * @param {number[][]} [o.docks]  the carriage's X, Y at each tool's dock
+   * @param {{noGrip?: boolean, missing?: number[]}} [o.faults]  faults to test with
+   * @param {boolean} [o.forward]  keep the toolhead board's events for takeEboardEvents()
    */
   constructor({ main, eboard, heater, origin = [155, 130, 10], rd = { a: 40.318, b: 40.484, z: 8 / 2.4 },
-                docks = [[297, 56], [297, 105], [297, 155], [297, 205]], faults = {} }) {
+                docks = [[297, 56], [297, 105], [297, 155], [297, 205]], faults = {}, forward = false }) {
+    this.forward = forward;
+    this.forwarded = [];
     this.main = main;
     this.eboard = eboard;
     this.heater = heater;
@@ -64,13 +71,30 @@ export class C5World {
   // The toolhead board's outputs since the last update: the grip motor's
   // steps. (This reads the toolhead board's event ring: its only reader.)
   _gripSteps() {
-    for (const [, type, port, index, value] of this.eboard.readEvents()) {
+    for (const [, type, port, index, value] of this._eboardEvents()) {
       if (type !== EV_GPIO_LEVEL) continue;
       if (port === GRIP_DIR.port && index === GRIP_DIR.pin) this.grip.dir = value ? 1 : -1;
       else if (port === GRIP_STEP.port && index === GRIP_STEP.pin && value) {
         this.grip.mm += this.grip.dir * GRIP_MM_PER_STEP;
       }
     }
+  }
+
+  // The toolhead board's events since the last update, kept for whoever
+  // else wants them (the page: the extruder's steps), as the world is
+  // their only reader
+  _eboardEvents() {
+    const evs = this.eboard.readEvents();
+    if (this.forward) {
+      for (const e of evs) this.forwarded.push(e);
+      if (this.forwarded.length > 200000) this.forwarded.splice(0, this.forwarded.length - 200000);
+    }
+    return evs;
+  }
+
+  /** The toolhead board's events since the last call (forward: true) */
+  takeEboardEvents() {
+    return this.forwarded.splice(0);
   }
 
   _atDock(i, x, y) {
@@ -81,7 +105,10 @@ export class C5World {
   // Tools follow the grip: closing it at a dock takes that dock's tool,
   // opening it at a dock leaves the held tool there
   _toolChanger(x, y) {
-    if (!this.heater) return;
+    if (!this.heater) {
+      this._eboardEvents();
+      return;
+    }
     this._gripSteps();
     const closed = this.grip.mm > GRIP_CLOSED_MM;
     this.tools.forEach((t, i) => {

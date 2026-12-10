@@ -145,6 +145,7 @@ export class Creator5Model {
   private activeTube!: THREE.Mesh;
   private tubeAt = new THREE.Vector3(NaN, NaN, NaN);
   private activeTop = new THREE.Vector3(0, 82, 0); // the held tool's coupler
+  private activeTool = new THREE.Group(); // the tool on the carriage
   private tubeM = mat(C.tube, { roughness: 0.7, metalness: 0 });
   private M = {
     body: mat(C.body, { metalness: 0.35, roughness: 0.5 }),
@@ -497,6 +498,7 @@ export class Creator5Model {
     this.fanBlades = carriage.rotor;
     const active = this.makeTool(this.nozzleTip);
     this.head.add(active.tool);
+    this.activeTool = active.tool;
     this.activeTop = active.top;
     // the dock rail along the back wall and four cradles hanging from it
     const b = new Batch();
@@ -592,13 +594,16 @@ export class Creator5Model {
     this.seg(10, xl + 7, yi, xr - 7, yi, hB);
     this.seg(11, xr - 7, yi, xr - 7, ym, hB);
     // the active tool's dock stands empty
-    const t = typeof printer.activeTool === 'number' ? Math.max(0, Math.min(3, printer.activeTool)) : 0;
+    // (-1: no tool on the carriage, all four docked; no tool changer: T0)
+    const t = typeof printer.activeTool === 'number' ? Math.max(-1, Math.min(3, printer.activeTool)) : 0;
     this.docked.forEach((d, i) => (d.visible = i !== t));
     this.dockTubes.forEach((d, i) => (d.visible = i !== t));
+    this.activeTool.visible = t >= 0;
+    this.activeTube.visible = t >= 0;
     // the active head's tube follows it (rebuilt when it moved)
     if (Math.abs(this.tubeAt.x - x) + Math.abs(this.tubeAt.y - y) + Math.abs(this.tubeAt.z - t) > 1.5) {
       this.tubeAt.set(x, y, t);
-      this.tube(this.tubePath(new THREE.Vector3(x, this.nozzleY + this.activeTop.y, -y), this.dockX[t]), this.activeTube);
+      if (t >= 0) this.tube(this.tubePath(new THREE.Vector3(x, this.nozzleY + this.activeTop.y, -y), this.dockX[t]), this.activeTube);
     }
     // chamber fans: full speed while printing, idling otherwise
     const spin = printer.printState === 'printing' ? 1 : 0.15;

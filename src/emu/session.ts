@@ -20,6 +20,8 @@ export interface SessionOptions {
   onResponse?: (s: string) => void;
   onStatus?: (st: Status) => void;
   onExit?: (r: string) => void;
+  // the world (world.js): the toolhead board's events, the tool held, its log
+  onWorld?: (w: { events: number[][]; tool: number; log: string[] }) => void;
 }
 
 export interface Session {
@@ -60,6 +62,7 @@ export async function startSession(o: SessionOptions): Promise<Session> {
     else if (m.kind === 'response') o.onResponse?.(m.text);
     else if (m.kind === 'status') o.onStatus?.(m.status);
     else if (m.kind === 'exit') o.onExit?.(m.result);
+    else if (m.kind === 'world') o.onWorld?.(m);
   };
   send({ kind: 'start', boards: all.map((b) => ({ memory: b.board.memory, base: b.board.base, path: b.path })),
          config: o.config, realTime: o.realTime, origin: location.origin });
