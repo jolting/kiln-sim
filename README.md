@@ -138,30 +138,54 @@ periodic stats) and stays up; SET_PIN on PB5 comes out as level events at
 the scheduled times; at boot the motor pins become low outputs
 (creator5_stage_off); the bench image's debug_test_hang ends in a free
 watchdog reset, RCU_RSTSCK 0x0c000003 at power-on, 0x20000003 after it, as
-read on the printer after its hangs. Timing: the whole printer can run on the chip's time. With
+read on the printer after its hangs.
+
+Timing: the whole printer can run on the chip's time. With
 `KILN_VCLOCK=<file>` the machine publishes its emulated clock in a shared
 page, and `qemu/klippy_tree.sh` makes a klippy (`build/klippy/`) whose
 `get_monotonic()` reads it: its reactor, serial queue and clock sync all
 run on the emulated clock. With exact instruction counting
-(`-icount shift=0,align=off,sleep=on`, one instruction per nanosecond)
-klippy measures the chip at 599.98-599.99 MHz, no shutdowns, events at
-their scheduled times. Emulated time never runs ahead of wall time
-(klippy's sleeps only wake early). Klipper's idle loop on the M7 spins on nop (no wfi,
-which can stop the cycle counter); `qemu/patches/0002-arm-m-profile-Klipper-idle-loop-as-wfi.patch`
-has QEMU's translator sleep in that exact sequence (`cpsie i; nop;
-cpsid i`) until an interrupt, which the firmware can't tell apart when the
-cycle counter keeps time (the machine's DWT does): emulated time then
-runs near wall time (8.4 s in 10.1 s, klippy startup included) instead
-of 13% of it, klippy still measuring 599.99 MHz. `KILN_IDLE_WFI=0`
-turns it off. Without the shared clock, a native klippy needs the
-emulated clock near wall time (`shift=auto`; it then measures about
-640 MHz).
+(`-icount shift=0,...`, one instruction per cycle of the 600 MHz core)
+klippy measures the chip at 600.000 MHz with a 1 ms round trip.
+
+Klipper's idle loop on the M7 spins (`cpsie i; nop; cpsid i`, no wfi,
+which can stop the cycle counter).
+`qemu/patches/0002-arm-m-profile-idle-Klipper-loop-to-next-event.patch`
+recognizes that exact sequence: right after the `cpsie`, with no
+interrupt pending, nothing can happen before the next timer event, so the
+clock goes straight there, as through a wfi (`KILN_IDLE_WFI=0` turns it
+off). The firmware can't tell: its clock (DWT) is the emulated clock.
+Since emulated time then moves in jumps, the machine holds it to wall time
+within 20 us (`VCLOCK_MAX_LEAD_NS`) for a host on wall time. With
+`KILN_FREE_RUN=1` it runs as fast as it can instead, for a host on the
+emulated clock. Stage B's image, native: 1x real time on about a fifth of
+one core, or about 25x real time free-running.
+`qemu/patches/0003-icount-notify-only-AioContexts-with-a-timer-due.patch`
+stops QEMU waking its main loop on every timer deadline under icount
+(the vCPU thread runs those timers itself).
+
+### In the browser
+
+`qemu/wasm/build.sh <QEMU v11.1.4 checkout>` builds the same machine for
+the browser (in QEMU's emsdk cross image, `emsdk-wasm64-cross.docker`)
+and puts `qemu-system-arm.js`/`.wasm` (19 MB) in `public/qemu/`; copy a
+firmware image to `public/fw/` and open `/emu.html` (`npm run dev`). The
+build carries QEMU's proposed wasm64 TCG backend (Kohei Tokunaga's v4
+series, not merged; `qemu/wasm/0001-*.patch` is it rebased onto v11.1.4),
+which compiles hot code to wasm. QEMU runs on its own threads over shared
+memory (the page is cross-origin isolated, `vite.config.ts`); the page
+reads the machine's bridge (`KilnBridge` in the machine: the clock,
+USART0's bytes both ways, the event records) with atomics. In Chromium:
+stage B at 1.00x real time, or about 9x with "Run as fast as possible"
+(the bridge's `KB_FREE_RUN` flag). `qemu/wasm/run_node.mjs` runs it under
+Node.
 
 ## Next
 
-- Klippy itself under Pyodide, talking to this firmware in the page (its
-  reactor needs greenlet, which Pyodide doesn't have, and its serial
-  queue a thread).
+- Klippy itself under Pyodide, talking to this firmware in the page, in
+  lockstep with the emulated clock (its reactor sleeps in emulated time,
+  the machine waits while klippy works): deterministic, and as fast as
+  the host allows.
 - A WebSocket transport, so the screen can drive a real printer.
 
 ## License

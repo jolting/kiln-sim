@@ -2,3 +2,5 @@ node_modules/
 dist/
 build/
 .vite/
+public/qemu/
+public/fw/

@@ -9,7 +9,9 @@ Records, 16 bytes little endian: u64 time (ns of the emulated clock),
 u8 type, u8 unit, u16 index, u32 value. From the machine: 1 GPIO level
 (unit port 0=A, index pin), 2 GPIO mode (0 in, 1 out, 2 alternate,
 3 analog), 3 timer register write (unit timer, index offset), 4 reset
-(value: RCU_RSTSCK's flags). To it: 0x81 an input pin's level.
+(value: RCU_RSTSCK's flags), 5 motor angle (unit motor, value int32 in
+10 urad), 6 motor current (unit motor, index phase, value int32 mA). To
+it: 0x81 an input pin's level, 0x82 a pin's analog level (0-65535).
 This prints them as text lines (or to --log), one per record.
 """
 import argparse
@@ -38,6 +40,11 @@ def describe(t, typ, unit, index, value):
         return '%s timer TIMER%d %s 0x%x' % (ts, unit, TIMER_REGS.get(index, hex(index)), value)
     if typ == 4:
         return '%s reset flags 0x%08x' % (ts, value)
+    sv = value - (1 << 32) if value & 0x80000000 else value
+    if typ == 5:
+        return '%s motor %d angle %.5f rad' % (ts, unit, sv * 1e-5)
+    if typ == 6:
+        return '%s motor %d current %s %.3f A' % (ts, unit, 'AB'[index & 1], sv * 1e-3)
     return '%s ? type %d unit %d index %d value %d' % (ts, typ, unit, index, value)
 
 

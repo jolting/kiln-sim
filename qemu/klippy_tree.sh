@@ -96,4 +96,7 @@ assert old in s
 s = s.replace(old, new)
 open(sys.argv[2], 'w').write(s)
 PY
+# Kiln OS's Creator 5 extras (the motor module, the restart check)
+KILN=${KILN:-$HOME/workspace/kiln-c5-integration3}
+cp "$KILN"/klipper/creator5/extras/*.py "$T/klippy/extras/"
 echo "klippy on the emulated clock: $T/klippy/klippy.py (with KILN_VCLOCK=<file>)"

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kiln mainboard emulator</title>
+    <link rel="stylesheet" href="/src/emu/emu.css" />
+  </head>
+  <body>
+    <header class="emu-top">
+      <h1>Creator 5 Pro mainboard, emulated</h1>
+      <p>The flashed firmware image running on QEMU's <code>kiln-c5-mainboard</code> machine, compiled to WebAssembly.</p>
+    </header>
+    <main class="emu">
+      <section class="controls">
+        <label>Image
+          <select id="image">
+            <option value="/fw/mainboard-stageb.bin">Stage B (motor control)</option>
+            <option value="/fw/mainboard.bin">Stage A</option>
+          </select>
+        </label>
+        <button id="boot" type="button">Boot</button>
+        <label class="check"><input id="freerun" type="checkbox" /> Run as fast as possible</label>
+        <span id="status" role="status">Not started</span>
+      </section>
+      <section class="clock" aria-label="Clock">
+        <div><span class="k">Emulated time</span><span id="virt" class="v">–</span></div>
+        <div><span class="k">Wall time</span><span id="wall" class="v">–</span></div>
+        <div><span class="k">Speed</span><span id="speed" class="v">–</span></div>
+        <div><span class="k">Events</span><span id="events" class="v">–</span></div>
+      </section>
+      <section aria-label="USART0">
+        <h2>USART0 bytes from the board</h2>
+        <pre id="tx" class="tx"></pre>
+      </section>
+      <section aria-label="Event log">
+        <h2>Latest events</h2>
+        <pre id="log" class="log"></pre>
+      </section>
+    </main>
+    <script type="module" src="/src/emu/main.ts"></script>
+  </body>
+</html>
