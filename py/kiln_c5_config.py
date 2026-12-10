@@ -31,7 +31,7 @@ import sys
 KILN, OUT = sys.argv[1], sys.argv[2]
 SRC = os.path.join(KILN, 'klipper', 'creator5')
 FILES = ('creator5.cfg', 'creator5-pro.cfg', 'toolchanger.cfg', 'unit.cfg',
-         'z-no-probe.cfg')
+         'z-no-probe.cfg', 'probe-stock.cfg')
 
 
 def mclib_to_motor(text):

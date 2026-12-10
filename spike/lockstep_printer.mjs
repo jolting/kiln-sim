@@ -33,7 +33,10 @@ await py.loadPackage(['cffi', 'jinja2']);
 py.unpackArchive(new Uint8Array(fs.readFileSync(path.join(SIM, 'public/klippy/klippy.zip'))), 'zip', { extractDir: '/' });
 const GCODE = (process.env.GCODE ?? 'M104 S200').split('|').filter(Boolean);
 let sent = false, host;
-const world = new C5World({ main, eboard });
+const faults = {};
+if (process.env.FAULT === 'nogrip') faults.noGrip = true;
+if (process.env.FAULT?.startsWith('missing:')) faults.missing = process.env.FAULT.slice(8).split(',').map(Number);
+const world = new C5World({ main, eboard, heater: process.env.NO_TOOLS ? undefined : heater, faults });
 host = await setupKlippyHost({
   py, files: {}, world,
   boards: [{ board: main, path: '/dev/kiln' }, { board: heater, path: '/dev/kiln-heater' }, { board: eboard, path: '/dev/kiln-eboard' }],
@@ -65,12 +68,8 @@ setInterval(() => {
       if (_trace.length > 60) _trace.shift();
     }
   }
-  for (const ev of eboard.readEvents()) {
-    if (globalThis._prof && _prof.bd === eboard && ev[1] === 9) {
-      const k = `${(ev[4] >>> 0).toString(16)} exc ${ev[3]}`;
-      _prof.pcs.set(k, (_prof.pcs.get(k) ?? 0) + 1);
-    }
-  }
+  // the toolhead board's events are the world's (the grip motor)
+  for (const l of world.log.splice(0)) console.log(`[${wall()}] world: ${l}`);
   if (process.env.POS) {
     const p = world.position();
     if (!globalThis._lastPos || Math.hypot(p[0] - _lastPos[0], p[1] - _lastPos[1]) > 20) {
