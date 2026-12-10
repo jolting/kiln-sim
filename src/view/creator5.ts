@@ -323,13 +323,14 @@ export class Creator5Model {
     this.chamberFans.push(aux.rotor, ex.rotor);
   }
 
-  // The three lead screws: front left, front right, back middle
+  // The three lead screws (Flashforge's top view): two against the closed
+  // -Y panel at its ends, one by the docks in the middle
   private screws(): [number, number][] {
-    const [x0, y0] = this.profile.min;
+    const [x0] = this.profile.min;
     const [x1, y1] = this.profile.max;
     return [
-      [x0 - 28, y0 + 25],
-      [x1 + 28, y0 + 25],
+      [x0 + 20, this.Yf + 24],
+      [x1 - 20, this.Yf + 24],
       [(x0 + x1) / 2, y1 + 38],
     ];
   }
@@ -359,7 +360,7 @@ export class Creator5Model {
     for (const [X, Y] of s) {
       b.box(M.black, X - 15, X + 15, Y - 15, Y + 15, -40, -12);
       if (Y > y1) b.box(M.bodyDark, X - 20, X + 20, by1 + 10, Y, -30, -16);
-      else b.box(M.bodyDark, Math.min(X, bx0), Math.max(X, bx1), Y - 16, Y + 16, -30, -16);
+      else b.box(M.bodyDark, X - 20, X + 20, Y, by0 - 14, -30, -16);
     }
     b.into(this.bed);
     const surf = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 + 16, 1.5, y1 - y0 + 16), this.bedHeat);
@@ -374,7 +375,7 @@ export class Creator5Model {
     const ztop = this.nozzleY - 14;
     for (const [X, Y] of this.screws()) {
       b.cyl(M.screw, 4, X, Y, BASE, ztop, 10);
-      const along = Y > this.profile.max[1] ? [1, 0] : [0, 1];
+      const along = [1, 0]; // the guide shafts beside each screw, along its wall
       for (const s of [-22, 22]) b.cyl(M.rail, 4, X + s * along[0], Y + s * along[1], BASE, ztop, 10);
       b.box(M.black, X - 16 - 14 * along[0], X + 16 + 14 * along[0], Y - 16 - 14 * along[1], Y + 16 + 14 * along[1], ztop, ztop + 12);
       b.box(M.black, X - 14, X + 14, Y - 14, Y + 14, BASE, BASE + 14);
