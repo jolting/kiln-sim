@@ -1,24 +1,216 @@
+From: Hunter Laux
+Subject: [PATCH] hw/timer/armv7m_systick: reload on a SYST_CVR write on the
+ processor clock
+
+A write to SYST_CVR clears it, and the counter reloads from SYST_RVR on
+the next clock edge. QEMU set the count to 0 and left the reload to the
+ptimer's next tick, by which time later instructions may have written
+SYST_RVR: the one-shot idiom "RVR = n; CVR = 0; RVR = 0" reloaded 0 and
+never counted n (Klipper-based firmware uses it).
+
+On the processor clock the next edge is the next cycle, before any later
+instruction can write SYST_RVR, and QEMU doesn't model edges within a
+period: so when the timer is enabled on the processor clock, reload at
+once. Disabled, or on the external reference clock (whose next edge can
+be many cycles away), keep the current behaviour: the counter reads 0
+and the reload at the next edge takes SYST_RVR as it is then.
+
+Add a qtest (mps2-an385) for the one-shot idiom, a SYST_CVR write while
+disabled and one on the reference clock.
+
+Tested: make check-qtest-arm's new armv7m-systick-test fails on the
+one-shot idiom without this change and passes with it.
+
 --- a/hw/timer/armv7m_systick.c
 +++ b/hw/timer/armv7m_systick.c
-@@ -177,8 +177,20 @@
+@@ -175,10 +175,30 @@
+          * on the next clock edge unless SYST_RVR is zero.
+          */
          ptimer_transaction_begin(s->ptimer);
-         if (ptimer_get_limit(s->ptimer) == 0) {
-             ptimer_stop(s->ptimer);
-+            ptimer_set_count(s->ptimer, 0);
-+        } else {
+-        if (ptimer_get_limit(s->ptimer) == 0) {
+-            ptimer_stop(s->ptimer);
++        if ((s->control & SYSTICK_ENABLE) && (s->control & SYSTICK_CLKSOURCE) &&
++            ptimer_get_limit(s->ptimer) != 0) {
 +            /*
-+             * The reload happens on the next clock edge, before any
-+             * instruction after this write can change SYST_RVR: do it
-+             * now, so that a following SYST_RVR write (as in
-+             * "RVR = n; CVR = 0; RVR = 0", a one-shot) applies only to
-+             * the reload after this count.
++             * Counting on the processor clock, the next edge is the next
++             * cycle: the reload takes SYST_RVR as it is now, before any
++             * later instruction can write it. QEMU doesn't model clock
++             * edges within a period, so reload at once; deferring it to
++             * the ptimer's next tick would take a SYST_RVR written in
++             * between (the one-shot idiom "RVR = n; CVR = 0; RVR = 0"
++             * would never count n).
 +             */
 +            ptimer_set_count(s->ptimer, ptimer_get_limit(s->ptimer));
-+            if (s->control & SYSTICK_ENABLE) {
-+                ptimer_run(s->ptimer, 0);
++            ptimer_run(s->ptimer, 0);
++        } else {
++            /*
++             * Disabled, or on the external reference clock (whose next
++             * edge can be many cycles away): the counter reads zero and
++             * reloads at the next edge from SYST_RVR as it is then.
++             */
++            if (ptimer_get_limit(s->ptimer) == 0) {
++                ptimer_stop(s->ptimer);
 +            }
++            ptimer_set_count(s->ptimer, 0);
          }
 -        ptimer_set_count(s->ptimer, 0);
          s->control &= ~SYSTICK_COUNTFLAG;
          ptimer_transaction_commit(s->ptimer);
          break;
+--- a/tests/qtest/meson.build
++++ b/tests/qtest/meson.build
+@@ -241,6 +241,7 @@
+   (config_all_devices.has_key('CONFIG_MPS2') ? ['sse-timer-test'] : []) + \
+   (config_all_devices.has_key('CONFIG_CMSDK_APB_DUALTIMER') ? ['cmsdk-apb-dualtimer-test'] : []) + \
+   (config_all_devices.has_key('CONFIG_CMSDK_APB_TIMER') ? ['cmsdk-apb-timer-test'] : []) + \
++  (config_all_devices.has_key('CONFIG_MPS2') ? ['armv7m-systick-test'] : []) + \
+   (config_all_devices.has_key('CONFIG_STELLARIS') or
+    config_all_devices.has_key('CONFIG_MPS2') ? ['cmsdk-apb-watchdog-test'] : []) + \
+   (config_all_devices.has_key('CONFIG_PFLASH_CFI02') and
+--- /dev/null
++++ b/tests/qtest/armv7m-systick-test.c
+@@ -0,0 +1,144 @@
++/*
++ * QTest testcase for the Armv7-M SysTick timer: SYST_CVR writes
++ *
++ * Copyright (C) 2026 Hunter Laux
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "libqtest-single.h"
++
++/*
++ * mps2-an385: a Cortex-M3 at 25MHz (40ns per processor clock tick) with
++ * a 1MHz external reference clock (1000ns per tick)
++ */
++#define CPU_TICK_NS 40
++#define REF_TICK_NS 1000
++
++#define SYST_CSR 0xe000e010
++#define SYST_RVR 0xe000e014
++#define SYST_CVR 0xe000e018
++
++#define CSR_ENABLE (1 << 0)
++#define CSR_CLKSOURCE (1 << 2)
++#define CSR_COUNTFLAG (1 << 16)
++
++static void systick_reset(void)
++{
++    writel(SYST_CSR, 0);
++    writel(SYST_RVR, 0);
++    writel(SYST_CVR, 0);
++}
++
++/* Free running on the processor clock, COUNTFLAG clear */
++static void systick_run_cpuclk(void)
++{
++    writel(SYST_RVR, 0xffffff);
++    writel(SYST_CSR, CSR_ENABLE | CSR_CLKSOURCE);
++    clock_step(CPU_TICK_NS * 100);
++    readl(SYST_CSR);
++}
++
++/*
++ * The one-shot idiom "RVR = n; CVR = 0; RVR = 0" on the processor clock:
++ * the reload on the next clock edge takes n, so the timer counts n ticks
++ * once and then stops
++ */
++static void test_oneshot_cpuclk(void)
++{
++    uint32_t cvr;
++
++    systick_reset();
++    systick_run_cpuclk();
++
++    writel(SYST_RVR, 1000);
++    writel(SYST_CVR, 0);
++    writel(SYST_RVR, 0);
++
++    clock_step(CPU_TICK_NS * 500);
++    cvr = readl(SYST_CVR);
++    g_assert_cmpuint(cvr, >=, 498);
++    g_assert_cmpuint(cvr, <=, 502);
++    g_assert_cmpuint(readl(SYST_CSR) & CSR_COUNTFLAG, ==, 0);
++
++    /* counts down to 0, then stops: SYST_RVR is 0 */
++    clock_step(CPU_TICK_NS * 600);
++    g_assert_cmpuint(readl(SYST_CSR) & CSR_COUNTFLAG, !=, 0);
++    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++    clock_step(CPU_TICK_NS * 2000);
++    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++
++    systick_reset();
++}
++
++/*
++ * A SYST_CVR write while the timer is disabled clears it to 0, and the
++ * reload when it is enabled takes SYST_RVR as it is then
++ */
++static void test_cvr_write_disabled(void)
++{
++    uint32_t cvr;
++
++    systick_reset();
++    writel(SYST_CSR, CSR_CLKSOURCE);
++    writel(SYST_RVR, 100);
++    writel(SYST_CVR, 0);
++    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++
++    writel(SYST_RVR, 500);
++    writel(SYST_CSR, CSR_ENABLE | CSR_CLKSOURCE);
++    clock_step(CPU_TICK_NS * 100);
++    cvr = readl(SYST_CVR);
++    g_assert_cmpuint(cvr, >=, 395);
++    g_assert_cmpuint(cvr, <=, 405);
++
++    systick_reset();
++}
++
++/*
++ * On the external reference clock the next edge can be many processor
++ * cycles away: a SYST_CVR write clears it to 0, and the reload at that
++ * edge takes SYST_RVR as it is then (here 0, so the timer stops)
++ */
++static void test_cvr_write_refclk(void)
++{
++    systick_reset();
++    writel(SYST_RVR, 0xffffff);
++    writel(SYST_CSR, CSR_ENABLE);
++    clock_step(REF_TICK_NS * 10);
++    readl(SYST_CSR);
++
++    writel(SYST_RVR, 1000);
++    writel(SYST_CVR, 0);
++    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++    writel(SYST_RVR, 0);
++
++    /* the next edge reloaded 0: it doesn't count */
++    clock_step(REF_TICK_NS * 10);
++    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++    clock_step(REF_TICK_NS * 2000);
++    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++
++    systick_reset();
++}
++
++int main(int argc, char **argv)
++{
++    int r;
++
++    g_test_init(&argc, &argv, NULL);
++
++    qtest_start("-machine mps2-an385");
++
++    qtest_add_func("/armv7m-systick/oneshot-cpuclk", test_oneshot_cpuclk);
++    qtest_add_func("/armv7m-systick/cvr-write-disabled",
++                   test_cvr_write_disabled);
++    qtest_add_func("/armv7m-systick/cvr-write-refclk", test_cvr_write_refclk);
++
++    r = g_test_run();
++
++    qtest_end();
++
++    return r;
++}
