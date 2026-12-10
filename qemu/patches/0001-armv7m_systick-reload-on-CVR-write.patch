@@ -1,0 +1,24 @@
+--- a/hw/timer/armv7m_systick.c
++++ b/hw/timer/armv7m_systick.c
+@@ -177,8 +177,20 @@
+         ptimer_transaction_begin(s->ptimer);
+         if (ptimer_get_limit(s->ptimer) == 0) {
+             ptimer_stop(s->ptimer);
++            ptimer_set_count(s->ptimer, 0);
++        } else {
++            /*
++             * The reload happens on the next clock edge, before any
++             * instruction after this write can change SYST_RVR: do it
++             * now, so that a following SYST_RVR write (as in
++             * "RVR = n; CVR = 0; RVR = 0", a one-shot) applies only to
++             * the reload after this count.
++             */
++            ptimer_set_count(s->ptimer, ptimer_get_limit(s->ptimer));
++            if (s->control & SYSTICK_ENABLE) {
++                ptimer_run(s->ptimer, 0);
++            }
+         }
+-        ptimer_set_count(s->ptimer, 0);
+         s->control &= ~SYSTICK_COUNTFLAG;
+         ptimer_transaction_commit(s->ptimer);
+         break;

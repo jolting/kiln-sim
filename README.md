@@ -100,6 +100,39 @@ moves); X +50 then Y +50 mm on CoreXY gives motor A exactly 8000 steps
 (100 mm of belt), motor B a net 0, Z +2 mm exactly 800; the firmware's
 clock stays on wall time.
 
+## The real firmware on an emulated chip (QEMU)
+
+Closest to the hardware: the exact images Kiln OS flashes, on an emulated
+GD32H757. `qemu/hw/arm/kiln_c5_mainboard.c` is a QEMU machine
+(`kiln-c5-mainboard`, GPL-2.0-or-later like QEMU): QEMU's Cortex-M7 at
+600 MHz, flash/ITCM/DTCM/AXI SRAM, a DWT cycle counter (Klipper's clock),
+RCU and PMU ready bits, USART0 on a pseudo-terminal; every other
+peripheral register reads back what was written and its first access is
+logged (`-d unimp`), which says what to model next.
+`qemu/patches/0001-armv7m_systick-reload-on-CVR-write.patch` fixes QEMU's
+SysTick for Klipper's one-shot ("RVR = n; CVR = 0; RVR = 0"): the hardware
+reloads on the next clock edge, before the RVR = 0 lands; QEMU deferred
+the reload and stopped the timer.
+
+```sh
+git clone --depth 1 --branch v11.1.4 https://gitlab.com/qemu-project/qemu.git ~/workspace/qemu-kiln
+qemu/setup.sh ~/workspace/qemu-kiln
+cd ~/workspace/qemu-kiln && mkdir build && cd build
+../configure --target-list=arm-softmmu --disable-docs --disable-tools --disable-pixman \
+  --disable-sdl --disable-gtk --disable-vnc --disable-slirp --disable-werror
+ninja qemu-system-arm
+qemu/run_c5.sh <kiln>/firmware/builds/creator5/<version>/mainboard.bin
+```
+
+So far: stage A's and stage B's images boot and identify to a real klippy
+(gd32h757zg, 600 MHz); stage A configures, runs its timers (SET_PIN,
+periodic stats) and stays up. Timing: QEMU's instruction counting is
+slower than a real 600 MHz M7 when the firmware is busy, so with a native
+klippy the clock is kept near wall time (`shift=auto`; klippy measures it
+at about 640 MHz). Exact instruction time comes when klippy runs on the
+emulator's clock (klippy in the page, its monotonic time from the
+emulator).
+
 ## Next
 
 - Klippy itself under Pyodide, talking to this firmware in the page (its
