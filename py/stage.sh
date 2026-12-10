@@ -22,6 +22,8 @@ mkdir -p "$T/klippy" "$T/home/pyodide" "$T/config"
 cp "$SIM/public/klippy/c_helper.so" "$T/klippy/chelper/"
 cp "$HERE/greenlet.py" "$HERE/kiln_lockstep.py" "$T/home/pyodide/"
 cp "$HERE"/config/*.cfg "$T/config/"
+# Kiln OS's own Creator 5 config (config/c5-kiln.cfg, config/kiln/)
+python3 "$HERE/kiln_c5_config.py" "${KILN:-$HOME/workspace/kiln-c5-integration3}" "$T/config"
 rm -f "$SIM/public/klippy/klippy.zip"
 (cd "$T" && zip -qr "$SIM/public/klippy/klippy.zip" .)
 # The firmware images the page boots (public/fw/), from Kiln OS's build:

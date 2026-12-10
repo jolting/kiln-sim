@@ -32,6 +32,7 @@ typedef struct QEMU_PACKED {
 #define KB_TX_SIZE  (64 * 1024)
 #define KB_RX_SIZE  (16 * 1024)
 #define KB_EV_COUNT 65536
+#define KB_IN_COUNT 1024
 #define KB_FREE_RUN 1u   /* no real-time cap */
 #define KB_LOCKSTEP 2u   /* the host drives the clock */
 #define KB_ATTENTION 4u  /* lockstep: the host has work, park now */
@@ -61,6 +62,15 @@ typedef struct {
     uint8_t tx[KB_TX_SIZE];
     uint8_t rx[KB_RX_SIZE];
     KilnRecord ev[KB_EV_COUNT];
+    /*
+     * Version 2: the host's inputs (IN_GPIO_LEVEL, analog 0x82 records),
+     * applied at the board's next serial poll or lockstep resume; and the
+     * main board's motor angles (rad), for the host's model of the
+     * printer (switches, probe), without reading the event ring
+     */
+    uint32_t in_head, in_tail;    /* page writes head, machine tail */
+    double motor_angle[4];        /* machine writes */
+    KilnRecord in[KB_IN_COUNT];
 } KilnBridge;
 
 /* The browser bridge (Emscripten), NULL natively */
@@ -74,9 +84,13 @@ enum {
     EV_RESET = 4,       /* value: RCU_RSTSCK flags after the reset */
     EV_PC = 9,          /* KB_PROFILE: value the PC, index the IPSR */
     IN_GPIO_LEVEL = 0x81, /* unit port, index pin, value level */
+    IN_RESET = 0x83,      /* reset the board (its NRST) */
 };
 
 void kiln_event(uint8_t type, uint8_t unit, uint16_t index, uint32_t value);
+
+/* The main board's motor angles for the host (rad) */
+void kiln_publish_angle(int motor, double rad);
 
 /* A machine's handlers for the host's inputs */
 typedef struct {

@@ -13,6 +13,7 @@
 #include "chardev/char-fe.h"
 #include "chardev/char.h"
 #include "target/arm/cpu.h"
+#include "system/runstate.h"
 #include <sys/mman.h>
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -22,7 +23,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #include <emscripten/threading.h>
-static KilnBridge kiln_bridge_mem = { .magic = 0x4e4c494b, .version = 1 };
+static KilnBridge kiln_bridge_mem = { .magic = 0x4e4c494b, .version = 2 };
 EMSCRIPTEN_KEEPALIVE void *kiln_bridge(void)
 {
     return &kiln_bridge_mem;
@@ -64,6 +65,37 @@ void kiln_event(uint8_t type, uint8_t unit, uint16_t index, uint32_t value)
     qemu_chr_fe_write_all(&kiln_chr, (const uint8_t *)&r, sizeof(r));
 }
 
+/* A host input record: a pin's level, or an analog input's level */
+static void kiln_apply_input(const KilnRecord *r)
+{
+    if (r->type == IN_GPIO_LEVEL && hooks && hooks->level) {
+        hooks->level(r->unit, le16_to_cpu(r->index), le32_to_cpu(r->value));
+    } else if (r->type == 0x82 && le16_to_cpu(r->index) < 16 && hooks && hooks->analog) {
+        hooks->analog(r->unit, le16_to_cpu(r->index), le32_to_cpu(r->value));
+    } else if (r->type == IN_RESET) {
+        /* the board's reset line, as a brown-out or a reset button */
+        qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_UI);
+    }
+}
+
+void kiln_publish_angle(int motor, double rad)
+{
+    if (KB && motor >= 0 && motor < 4) {
+        KB->motor_angle[motor] = rad;
+    }
+}
+
+/* The bridge's input records (the page's, in order) */
+static void bridge_input_poll(void)
+{
+    uint32_t tail = qatomic_read(&KB->in_tail);
+    uint32_t head = qatomic_load_acquire(&KB->in_head);
+    for (; tail != head; tail++) {
+        kiln_apply_input(&KB->in[tail % KB_IN_COUNT]);
+    }
+    qatomic_store_release(&KB->in_tail, tail);
+}
+
 static int kiln_can_receive(void *opaque)
 {
     return sizeof(KilnRecord) - kiln_in_len;
@@ -78,12 +110,7 @@ static void kiln_receive(void *opaque, const uint8_t *buf, int size)
         buf += n;
         size -= n;
         if (kiln_in_len == sizeof(KilnRecord)) {
-            KilnRecord *r = (KilnRecord *)kiln_in;
-            if (r->type == IN_GPIO_LEVEL && hooks && hooks->level) {
-                hooks->level(r->unit, le16_to_cpu(r->index), le32_to_cpu(r->value));
-            } else if (r->type == 0x82 && le16_to_cpu(r->index) < 16 && hooks && hooks->analog) {
-                hooks->analog(r->unit, le16_to_cpu(r->index), le32_to_cpu(r->value));
-            }
+            kiln_apply_input((KilnRecord *)kiln_in);
             kiln_in_len = 0;
         }
     }
@@ -119,6 +146,9 @@ static int64_t serial_byte_ns = 43403; /* 230400 baud until attached */
 
 static void bridge_rx_poll(void *opaque)
 {
+    if (KB) {
+        bridge_input_poll();
+    }
     if (KB && serial_can_receive && serial_can_receive()) {
         uint32_t tail = qatomic_read(&KB->rx_tail);
         if (tail != qatomic_load_acquire(&KB->rx_head)) {

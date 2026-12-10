@@ -8,8 +8,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadPyodide } from 'pyodide';
-import { KilnBoard, LOCKSTEP } from '../src/emu/kilnboard.js';
+import { KilnBoard, LOCKSTEP, PROFILE } from '../src/emu/kilnboard.js';
 import { setupKlippyHost } from '../src/emu/klippyhost.js';
+import { C5World } from '../src/emu/world.js';
 
 const [js, fw, secs = '60'] = process.argv.slice(2);
 const SIM = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -32,8 +33,9 @@ await py.loadPackage(['cffi', 'jinja2']);
 py.unpackArchive(new Uint8Array(fs.readFileSync(path.join(SIM, 'public/klippy/klippy.zip'))), 'zip', { extractDir: '/' });
 const GCODE = (process.env.GCODE ?? 'M104 S200').split('|').filter(Boolean);
 let sent = false, host;
+const world = new C5World({ main, eboard });
 host = await setupKlippyHost({
-  py, files: {},
+  py, files: {}, world,
   boards: [{ board: main, path: '/dev/kiln' }, { board: heater, path: '/dev/kiln-heater' }, { board: eboard, path: '/dev/kiln-eboard' }],
   onResponse: (s) => {
     console.log('[gcode]', s);
@@ -44,14 +46,82 @@ host = await setupKlippyHost({
   },
 });
 let nextT = 0;
+const hot = [0, 0, 0, 0];
 setInterval(() => {
   for (const [t, type, unit, , value] of heater.readEvents()) {
-    if (type === 7 && unit === 0 && t >= nextT) {
-      console.log(`[${wall()}] ${t.toFixed(1)} s: hotend 0 at ${((value | 0) / 100).toFixed(1)} C`);
+    if (type === 7 && unit < 4) hot[unit] = (value | 0) / 100;
+    if (type === 7 && unit === 3 && t >= nextT) {
+      console.log(`[${wall()}] ${t.toFixed(1)} s: hotends ${hot.map((v) => v.toFixed(1)).join(' / ')} C`);
       nextT = t + 5;
     }
   }
-  main.readEvents(); eboard.readEvents();
+  for (const [t, type, unit, index, value] of main.readEvents()) {
+    if (type === 6 && process.env.CURRENTS) {
+      const a = Math.abs((value | 0) / 1000);
+      globalThis._peak ??= [0, 0, 0];
+      globalThis._trace ??= [];
+      if (a > _peak[unit]) _peak[unit] = a;
+      _trace.push([t, unit, index, (value | 0) / 1000]);
+      if (_trace.length > 60) _trace.shift();
+    }
+  }
+  for (const ev of eboard.readEvents()) {
+    if (globalThis._prof && _prof.bd === eboard && ev[1] === 9) {
+      const k = `${(ev[4] >>> 0).toString(16)} exc ${ev[3]}`;
+      _prof.pcs.set(k, (_prof.pcs.get(k) ?? 0) + 1);
+    }
+  }
+  if (process.env.POS) {
+    const p = world.position();
+    if (!globalThis._lastPos || Math.hypot(p[0] - _lastPos[0], p[1] - _lastPos[1]) > 20) {
+      globalThis._lastPos = p;
+      console.log(`[${wall()}] head ${p.map((v) => v.toFixed(2)).join(', ')} switches ${JSON.stringify(world.switches)}`);
+    }
+  }
 }, 50);
 setTimeout(() => { console.log(`[${wall()}] stopping`); process.exit(0); }, +secs * 1000);
-host.run('/config/c5-stage-b.cfg').then((r) => console.log('klippy exited', r), (e) => console.log('klippy failed', e));
+if (process.env.PARKS) {
+  setInterval(() => console.log(`[${wall()}] park times: main ${(main.parkTime() / 1e9).toFixed(3)} heater ${(heater.parkTime() / 1e9).toFixed(3)} eboard ${(eboard.parkTime() / 1e9).toFixed(3)}`), 1000);
+}
+// GCODE_AT='<printer s>@<line>|...': lines sent at those times, whatever klippy's state
+if (process.env.GCODE_AT) {
+  const todo = process.env.GCODE_AT.split('|').map((e) => { const i = e.indexOf('@'); return [+e.slice(0, i), e.slice(i + 1)]; });
+  const timer = setInterval(() => {
+    const now = main.parkTime() / 1e9;
+    while (todo.length && now >= todo[0][0]) {
+      const [, line] = todo.shift();
+      console.log(`[${wall()}] ${now.toFixed(2)} s: sending ${line}`);
+      host.gcode(line);
+    }
+    if (!todo.length) clearInterval(timer);
+  }, 20);
+}
+// RESET=<board>@<printer s>: pull that board's reset then (main, heater, eboard)
+if (process.env.RESET) {
+  const [name, at] = process.env.RESET.split('@');
+  const bd = { main, heater, eboard }[name];
+  const timer = setInterval(() => {
+    if (main.parkTime() / 1e9 >= +at) {
+      clearInterval(timer);
+      console.log(`[${wall()}] ${(main.parkTime() / 1e9).toFixed(2)} s: resetting ${name}`);
+      bd.reset();
+      if (process.env.PROFILE_RESET) {
+        bd.setFlag(PROFILE, true);
+        globalThis._prof = { bd, pcs: new Map() };
+      }
+    }
+  }, 20);
+}
+if (process.env.PROFILE_RESET) {
+  process.on('exit', () => {
+    const top = [...(globalThis._prof?.pcs ?? new Map())].sort((a, b) => b[1] - a[1]).slice(0, 12);
+    console.log('eboard PCs after the reset:', top.map(([k, n]) => `${k}: ${n}`).join(', '));
+  });
+}
+if (process.env.CURRENTS) {
+  process.on('exit', () => {
+    console.log('peak |phase current| per motor (A):', (globalThis._peak ?? []).map((v) => v.toFixed(3)).join(' '));
+    for (const [t, u, i, v] of (globalThis._trace ?? []).slice(-24)) console.log(`  ${t.toFixed(4)} motor ${u} phase ${'ab'[i]} ${v.toFixed(3)} A`);
+  });
+}
+host.run(process.env.CONFIG ?? '/config/c5-stage-b.cfg').then((r) => console.log('klippy exited', r), (e) => console.log('klippy failed', e));

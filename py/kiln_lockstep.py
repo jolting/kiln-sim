@@ -129,6 +129,18 @@ class LockstepReactor(reactor.PollReactor):
             self._advance(waketime)
             self._pump()
         return self.monotonic()
+    def finalize(self):
+        # The reactor is dropped (a firmware restart makes a new one): its
+        # greenlets are left suspended rather than each sent GreenletExit.
+        # On JSPI a finished greenlet wakes its parent, often another of
+        # these, not the one in finalize(), which would then wait forever.
+        self._g_dispatch = None
+        self._cached_dispatch_greenlets = []
+        self._all_greenlets = []
+        if self._pipe_fds is not None:
+            os.close(self._pipe_fds[0])
+            os.close(self._pipe_fds[1])
+            self._pipe_fds = None
 
 
 ######################################################################

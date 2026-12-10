@@ -32,6 +32,7 @@ def getcurrent():
         g._dead = False
         g._resume = None
         g._inbox = None
+        g._early = None
         _current = g
     return _current
 
@@ -53,6 +54,8 @@ class greenlet:
         self._dead = False
         self._resume = None
         self._inbox = None
+        # a wake that came while its first turn was still queued
+        self._early = None
 
     @property
     def dead(self):
@@ -68,6 +71,11 @@ class greenlet:
             self._started = True
             args, kwargs = start_args
             js.kilnGreenletStart(create_proxy(lambda: self._bootstrap(args, kwargs)))
+        elif self._resume is None:
+            # started, but its first turn hasn't run yet (queued): it takes
+            # the value when it does (klippy's reactor finalize() throws
+            # into every greenlet it made, such a one included)
+            self._early = value
         else:
             self._inbox = value
             r, self._resume = self._resume, None
@@ -104,7 +112,10 @@ class greenlet:
         return cur._suspend()
 
     def _bootstrap(self, args, kwargs):
+        early, self._early = self._early, None
         try:
+            if isinstance(early, _Throw):
+                raise early.exc
             result = self.run(*args, **kwargs)
         except GreenletExit as e:
             result = e

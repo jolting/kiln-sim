@@ -1080,6 +1080,7 @@ static void power_stage_tick(int64_t now)
 {
     for (int i = 0; i < 3; i++) {
         motor_advance(&motors[i], now);
+        kiln_publish_angle(i, motors[i].s.th);
     }
 }
 

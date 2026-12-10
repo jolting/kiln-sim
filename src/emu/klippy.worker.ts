@@ -8,6 +8,7 @@
 
 import { KilnBoard } from './kilnboard.js';
 import { setupKlippyHost } from './klippyhost.js';
+import { C5World } from './world.js';
 
 export type ToWorker =
   | { kind: 'start'; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; realTime: boolean; origin: string }
@@ -58,8 +59,11 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
     const wait = base.wall + (to - base.emu) * 1000 - performance.now();
     if (wait > 1) await new Promise((r) => setTimeout(r, Math.min(wait, 1000)));
   };
+  // the switches the head trips (the toolhead board's on /dev/kiln-eboard)
+  const eboard = boards.find((b) => b.path === '/dev/kiln-eboard')?.board;
+  const world = eboard ? new C5World({ main: b, eboard }) : undefined;
   host = await setupKlippyHost({
-    py, boards, files: {}, pace,
+    py, boards, files: {}, pace, world,
     onResponse: (text: string) => post({ kind: 'response', text }),
     onStatus: (status: Record<string, Record<string, unknown>>) => post({ kind: 'status', status }),
   });
