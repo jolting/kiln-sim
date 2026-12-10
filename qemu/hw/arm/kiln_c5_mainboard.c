@@ -1336,6 +1336,11 @@ typedef struct {
     int dma_request;        /* DMAMUX request ID */
     const int8_t (*chan_pin)[2]; /* channel -> port, pin (-1: none) */
     QEMUTimer *reg_done, *ins_done;
+    /* sample and hold: each channel sampled at its own instant */
+    QEMUTimer *reg_samp, *ins_samp;
+    int64_t reg_at, ins_at;
+    int reg_k, ins_k;
+    uint32_t reg_held[16], ins_held[4];
     MemoryRegion mr;
 } GdAdc;
 static GdAdc adcs[3];
@@ -1387,7 +1392,7 @@ static void adc_regular_done(void *opaque)
     GdAdc *a = opaque;
     int len = ((a->reg[0x24 / 4] >> 20) & 0xf) + 1;
     for (int k = 0; k < len && k < 9; k++) {
-        uint32_t v = adc_convert(a, a->reg[(0x44 - 4 * k) / 4] & 0x1f);
+        uint32_t v = a->reg_held[k];
         a->reg[A_RDATA / 4] = v;
         if ((a->reg[A_CTL1 / 4] >> 8) & 1) { /* DMA */
             dma_request(a->dma_request, v);
@@ -1403,13 +1408,8 @@ static void adc_inserted_done(void *opaque)
 {
     GdAdc *a = opaque;
     int len = ((a->reg[A_ISQ0 / 4] >> 20) & 3) + 1;
-    int chans[4] = { a->reg[A_ISQ0 / 4] & 0x1f };
-    if (len >= 2) {
-        chans[0] = (a->reg[A_ISQ1 / 4] >> 16) & 0x1f;
-        chans[1] = a->reg[A_ISQ0 / 4] & 0x1f;
-    }
     for (int k = 0; k < len && k < 2; k++) {
-        a->reg[A_IDATA0 / 4 + k] = adc_convert(a, chans[k]);
+        a->reg[A_IDATA0 / 4 + k] = a->ins_held[k];
     }
     if (a->n == 0 && (a->reg[A_STAT / 4] & ST_EOIC)) {
         char st[160];
@@ -1426,6 +1426,50 @@ static void adc_inserted_done(void *opaque)
 
 /* Conversion time: 14 bit at 50 MHz, about 0.32 us a channel */
 #define ADC_CONV_NS 320
+/* Sample time code 0: the hold a few ADC clocks after a channel's start */
+#define ADC_SAMPLE_NS 30
+/* ADC2 (the thermistors): its whole sequence takes 10 us */
+#define ADC2_SEQ_NS 10000
+
+static int adc_regular_len(GdAdc *a)
+{
+    return MIN(((a->reg[0x24 / 4] >> 20) & 0xf) + 1, 9);
+}
+
+static int adc_inserted_len(GdAdc *a)
+{
+    return MIN(((a->reg[A_ISQ0 / 4] >> 20) & 3) + 1, 2);
+}
+
+static int64_t adc_slot_ns(GdAdc *a, int len)
+{
+    return a->n == 2 ? ADC2_SEQ_NS / len : ADC_CONV_NS;
+}
+
+static void adc_regular_sample(void *opaque)
+{
+    GdAdc *a = opaque;
+    int len = adc_regular_len(a);
+    a->reg_held[a->reg_k] = adc_convert(a, a->reg[(0x44 - 4 * a->reg_k) / 4] & 0x1f);
+    if (++a->reg_k < len) {
+        timer_mod(a->reg_samp, a->reg_at + a->reg_k * adc_slot_ns(a, len) + ADC_SAMPLE_NS);
+    }
+}
+
+/* Inserted, length 2: rank 0 in ISQ1 20:16, rank 1 in ISQ0 4:0 */
+static void adc_inserted_sample(void *opaque)
+{
+    GdAdc *a = opaque;
+    int len = adc_inserted_len(a);
+    int chan = a->reg[A_ISQ0 / 4] & 0x1f;
+    if (len >= 2 && a->ins_k == 0) {
+        chan = (a->reg[A_ISQ1 / 4] >> 16) & 0x1f;
+    }
+    a->ins_held[a->ins_k] = adc_convert(a, chan);
+    if (++a->ins_k < len) {
+        timer_mod(a->ins_samp, a->ins_at + a->ins_k * ADC_CONV_NS + ADC_SAMPLE_NS);
+    }
+}
 
 /* `at`: when the trigger happened (a callback may run late; the
  * conversions are timed from the trigger, as on the chip) */
@@ -1434,9 +1478,12 @@ static void adc_start_regular(GdAdc *a, int64_t at)
     if (!(a->reg[A_CTL1 / 4] & 1)) {
         return;
     }
-    int len = ((a->reg[0x24 / 4] >> 20) & 0xf) + 1;
+    int len = adc_regular_len(a);
     a->reg[A_STAT / 4] |= ST_STRC;
-    timer_mod(a->reg_done, at + (a->n == 2 ? 10000 : ADC_CONV_NS * len));
+    a->reg_at = at;
+    a->reg_k = 0;
+    timer_mod(a->reg_samp, at + ADC_SAMPLE_NS);
+    timer_mod(a->reg_done, at + adc_slot_ns(a, len) * len);
 }
 
 static void adc_start_inserted(GdAdc *a, int64_t at)
@@ -1444,8 +1491,11 @@ static void adc_start_inserted(GdAdc *a, int64_t at)
     if (!(a->reg[A_CTL1 / 4] & 1)) {
         return;
     }
-    int len = ((a->reg[A_ISQ0 / 4] >> 20) & 3) + 1;
+    int len = adc_inserted_len(a);
     a->reg[A_STAT / 4] |= ST_STIC;
+    a->ins_at = at;
+    a->ins_k = 0;
+    timer_mod(a->ins_samp, at + ADC_SAMPLE_NS);
     timer_mod(a->ins_done, at + ADC_CONV_NS * len);
 }
 
@@ -1539,6 +1589,8 @@ static void power_stage_reset(void)
         GdAdc *a = &adcs[i];
         timer_del(a->reg_done);
         timer_del(a->ins_done);
+        timer_del(a->reg_samp);
+        timer_del(a->ins_samp);
         memset(a->reg, 0, sizeof(a->reg));
     }
     memset(dma, 0, sizeof(dma));
@@ -1564,6 +1616,8 @@ static void power_stage_init(DeviceState *cpu)
         a->chan_pin = i == 2 ? adc2_pins : adc01_pins;
         a->reg_done = timer_new_ns(QEMU_CLOCK_VIRTUAL, adc_regular_done, a);
         a->ins_done = timer_new_ns(QEMU_CLOCK_VIRTUAL, adc_inserted_done, a);
+        a->reg_samp = timer_new_ns(QEMU_CLOCK_VIRTUAL, adc_regular_sample, a);
+        a->ins_samp = timer_new_ns(QEMU_CLOCK_VIRTUAL, adc_inserted_sample, a);
         memory_region_init_io(&a->mr, NULL, &adc_ops, a, "gd32h7.adc", 0x400);
         memory_region_add_subregion_overlap(get_system_memory(), base[i], &a->mr, 1);
     }
@@ -1902,6 +1956,8 @@ static void kiln_c5_mainboard_init(MachineState *machine)
     qdev_prop_set_uint32(dev, "num-irq", NUM_IRQ);
     qdev_prop_set_uint8(dev, "num-prio-bits", 4);
     qdev_prop_set_string(dev, "cpu-type", ARM_CPU_TYPE_NAME("cortex-m7"));
+    /* the GD32H757's MPU has 16 regions (QEMU's Cortex-M7 default: 8) */
+    qdev_prop_set_uint32(dev, "mpu-ns-regions", 16);
     qdev_prop_set_uint32(dev, "init-svtor", FLASH_BASE);
     qdev_prop_set_uint32(dev, "init-nsvtor", FLASH_BASE);
     qdev_connect_clock_in(dev, "cpuclk", cpuclk);

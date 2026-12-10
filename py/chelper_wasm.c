@@ -71,3 +71,11 @@ serialqueue_pull_nowait(struct serialqueue *sq, struct pull_queue_message *pqm)
     serialqueue_pull(sq, pqm);
     return 1;
 }
+
+// libc's free(), which klippy's cdef asks the library for (a shared
+// library on Linux reaches libc; this side module doesn't re-export it)
+void __visible
+kiln_free(void *p)
+{
+    free(p);
+}

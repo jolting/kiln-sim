@@ -35,17 +35,31 @@ files['/home/pyodide/greenlet.py'] = fs.readFileSync(path.join(SIM, 'py/greenlet
 files['/home/pyodide/kiln_lockstep.py'] = fs.readFileSync(path.join(SIM, 'py/kiln_lockstep.py'));
 files['/printer.cfg'] = fs.readFileSync(cfg);
 
-const host = await setupKlippyHost({ py, board, files, onResponse: (s) => console.log('[gcode]', s) });
+const GCODE = (process.env.GCODE ?? 'SET_PIN PIN=chamber_light VALUE=1').split('|').filter(Boolean);
+let host;
+let sent = false;
+host = await setupKlippyHost({ py, board, files, onResponse: (s) => {
+  console.log('[gcode]', s);
+  if (!sent && s.includes('Klipper state: Ready')) {
+    sent = true;
+    for (const g of GCODE) { console.log(`[${wall()}] sending ${g}`); host.gcode(g); }
+  }
+} });
 console.log(`[${wall()}] board parked at ${board.parkTime() / 1e6} ms; starting klippy`);
 
-// watch the board's pins; send G-code once klippy is up
-let sent = false;
+// watch the board: PB5, the motors' angles (every 0.25 s of emulated time)
+let nextAngle = 0;
+const angle = {};
 const watch = setInterval(() => {
   for (const [t, type, unit, index, value] of board.readEvents()) {
     if (type === 1 && unit === 1 && index === 5) console.log(`[${wall()}] PB5 = ${value} at ${t.toFixed(6)} s emulated`);
+    if (type === 5) angle[unit] = (value | 0) * 1e-5;
+    if (type === 5 && t >= nextAngle) {
+      console.log(`[${wall()}] ${t.toFixed(3)} s: motor angles ${Object.entries(angle).map(([u, a]) => `${u}:${a.toFixed(4)}`).join(' ')} rad`);
+      nextAngle = t + 0.25;
+    }
   }
-}, 50);
-setTimeout(() => { host.gcode('STATUS'); host.gcode('SET_PIN PIN=chamber_light VALUE=1'); sent = true; console.log(`[${wall()}] sent SET_PIN`); }, 12000);
+}, 20);
 setTimeout(() => {
   console.log(`[${wall()}] emulated ${(board.parkTime() / 1e9).toFixed(3)} s; stopping`);
   clearInterval(watch);

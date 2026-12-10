@@ -29,11 +29,20 @@ chelper.check_build_c_library = lambda: os.path.join(KLIPPY, 'chelper',
                                                      chelper.DEST_LIB)
 ffi_main, ffi_lib = chelper.get_ffi()
 ffi_main.cdef("""
+    void kiln_free(void *p);
     void kiln_set_monotonic(double t);
     double serialqueue_step(struct serialqueue *sq);
     int serialqueue_pull_nowait(struct serialqueue *sq
         , struct pull_queue_message *pqm);
 """)
+
+class _Lib:
+    # klippy's lib, with libc's free() (the side module doesn't export it)
+    def __init__(self, lib):
+        self._lib = lib
+    def __getattr__(self, name):
+        return getattr(self._lib, 'kiln_free' if name == 'free' else name)
+ffi_lib = chelper.FFI_lib = _Lib(ffi_lib)
 
 
 ######################################################################

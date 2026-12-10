@@ -24,8 +24,17 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$KLIPPY/chelper:/src:ro" \
     for f in $SRC; do
         extra=
         # its get_monotonic() is replaced (chelper_wasm.c)
+        src=/src/\$f
         [ \$f = pyhelper.c ] && extra=\"-Dget_monotonic=chelper_host_monotonic -include unistd.h\"
-        emcc -O2 -fPIC \$extra -I/py/include -I/src -c /src/\$f -o \${f%.c}.o
+        if [ \$f = steppersync.c ]; then
+            # each stepper's step generation runs inline when started,
+            # not on its thread (there are none)
+            sed 's/^    se->have_work = 1;\$/    se->bg_result = se_generate_steps(se); se->have_work = 0;/' /src/\$f > steppersync.c
+            grep -q 'se->bg_result = se_generate_steps(se); se->have_work = 0;' steppersync.c
+            src=steppersync.c
+            extra=\"-include kiln_nothreads.h\"
+        fi
+        emcc -O2 -fPIC \$extra -I/py/include -I/src -c \$src -o \${f%.c}.o
         objs=\"\$objs \${f%.c}.o\"
     done
     emcc -O2 -fPIC -I/py/include -I/src -c /py/chelper_wasm.c -o chelper_wasm.o
