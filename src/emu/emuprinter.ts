@@ -12,13 +12,30 @@ import type { FileInfo, Status, Transport } from '../sim/moonraker';
 import type { PrinterProfile } from '../sim/profiles';
 
 type Vec4 = [number, number, number, number];
+type Vec3 = [number, number, number];
 const TAU = Math.PI * 2;
+const EV_GPIO_LEVEL = 1;
 const EV_ANGLE = 5;
+// The extruder (on the toolhead board, Kiln OS creator5.cfg): step PB14,
+// dir PB15; 200 full steps x 16 microsteps x 6.5:1 gearing per 19.15 mm
+// of filament. The sim's config has no tmc2209 section for it, so klippy
+// steps it with whole pulses: a step is a rising edge
+const E_STEP = { port: 1, pin: 14 }, E_DIR = { port: 1, pin: 15 };
+const E_STEPS_PER_MM = (200 * 16 * 6.5) / 19.15;
+// a line is laid when the filament has advanced and the head moved this far
+const LAY_MIN_E_MM = 0.002, LAY_MIN_XY_MM = 0.25;
+// what the 3D view reads of a deposit: when it ends, where it goes
+type EmuDeposit = { from: Vec3; to: Vec3; move: { printTime: number; endTime: number; positionAt: () => { pos: Vec4 } } };
 
 export class EmulatedPrinter {
   profile: PrinterProfile;
   time = 0;
-  deposits: never[] = [];
+  deposits: EmuDeposit[] = [];
+  // the filament pushed into the hotend (mm), from the extruder's steps
+  filament = 0;
+  private eDir = 1;
+  private layFrom: Vec4 | null = null;
+  private layE = 0;
   fanSpeed = 0;
   bed = { temperature: 0, target: 0 };
   extruder = { temperature: 0, target: 0 };
@@ -44,9 +61,10 @@ export class EmulatedPrinter {
     for (const [t, type, unit, , value] of events) {
       if (type === EV_ANGLE && unit < 3) {
         this.angles[unit] = (value | 0) * 1e-5;
-        if (t > this.time) this.time = t;
+        if (t > this.time) this.time = Math.max(t, 1e-6);
       }
     }
+    this.lay();
     const pos = this.livePosition();
     const dt = this.time - this.prev.t;
     if (dt >= 0.02) {
@@ -55,6 +73,40 @@ export class EmulatedPrinter {
       this.vel = { v: len / dt, dir: len > 1e-9 ? (d.map((v) => v / len) as Vec4) : [1, 0, 0, 0] };
       this.prev = { t: this.time, pos };
     }
+  }
+
+  /** The toolhead board's event records: the extruder's steps */
+  ingestEboard(events: number[][]): void {
+    for (const [, type, unit, index, value] of events) {
+      if (type !== EV_GPIO_LEVEL || unit !== E_STEP.port) continue;
+      if (index === E_DIR.pin) this.eDir = value ? 1 : -1;
+      else if (index === E_STEP.pin && value) this.filament += this.eDir / E_STEPS_PER_MM;
+    }
+    this.lay();
+  }
+
+  // Lines where filament went in while the head moved
+  private lay(): void {
+    const pos = this.livePosition();
+    if (!this.layFrom) {
+      this.layFrom = pos;
+      this.layE = this.filament;
+      return;
+    }
+    const de = this.filament - this.layE;
+    const dxy = Math.hypot(pos[0] - this.layFrom[0], pos[1] - this.layFrom[1]);
+    if (dxy < LAY_MIN_XY_MM && Math.abs(pos[2] - this.layFrom[2]) < 0.05) return;
+    if (de > LAY_MIN_E_MM) {
+      const to: Vec4 = [...pos];
+      const t = this.time;
+      this.deposits.push({
+        from: [this.layFrom[0], this.layFrom[1], this.layFrom[2]],
+        to: [to[0], to[1], to[2]],
+        move: { printTime: t, endTime: t, positionAt: () => ({ pos: to }) },
+      });
+    }
+    this.layFrom = pos;
+    this.layE = this.filament;
   }
 
   /** Klippy's objects (temperatures for the view) */
@@ -83,22 +135,6 @@ export class EmulatedPrinter {
   }
 }
 
-// The emulated printer has the main board only: no extruder board, so no
-// E axis. Moves keep their path, their E words go; heater and fan commands
-// are no-ops in the config (py/config/c5-stage-b.cfg)
-export function withoutExtrusion(text: string): { text: string; removed: number } {
-  let removed = 0;
-  const out = text.split('\n').map((line) => {
-    const cut = line.indexOf(';');
-    const code = cut < 0 ? line : line.slice(0, cut);
-    if (!/^\s*G[0-3](\s|$)/i.test(code) || !/\bE[-+.\d]/i.test(code)) return line;
-    removed++;
-    const kept = code.replace(/\s*\bE[-+]?[\d.]+/gi, '');
-    return /^\s*G[0-3]\s*$/i.test(kept) ? (cut < 0 ? '' : line.slice(cut)) : kept + (cut < 0 ? '' : line.slice(cut));
-  });
-  return { text: out.join('\n'), removed };
-}
-
 export class KlippyTransport implements Transport {
   private subs = new Set<(s: Status) => void>();
   private consoleSubs = new Set<(l: ConsoleLine) => void>();
@@ -119,9 +155,8 @@ export class KlippyTransport implements Transport {
 
   /** A status from klippy: all the objects it publishes */
   push(st: Status): void {
-    // The emulated printer has the bed's thermistor on the main board but
-    // no heater (that's the heater board): the panel's bed is the sensor,
-    // never heating; no extruder board, so no nozzle
+    // The bed's thermistor is on the main board, its heater isn't emulated
+    // yet: the panel's bed is the sensor, never heating
     const bedSensor = st['temperature_sensor bed'];
     if (bedSensor) st = { ...st, heater_bed: { temperature: bedSensor.temperature, target: 0, power: 0 } };
     const changed: Status = {};
@@ -167,13 +202,11 @@ export class KlippyTransport implements Transport {
       case 'server.files.upload': {
         // A file name klippy's SDCARD_PRINT_FILE takes as it is
         const name = String(params.filename ?? 'upload.gcode').replace(/[^\w.-]+/g, '_');
-        const { text, removed } = withoutExtrusion(String(params.text ?? ''));
+        const text = String(params.text ?? '');
         this.store(name, text);
         this.files = this.files.filter((f) => f.path !== name)
           .concat({ path: name, size: text.length, modified: Date.now() / 1000 });
-        return removed
-          ? `Added ${name}: no extruder board on the emulated printer, ${removed} extrusions taken out`
-          : `Added ${name}`;
+        return `Added ${name}`;
       }
       case 'printer.print.start':
         // home first (the files a slicer writes for another printer may not)

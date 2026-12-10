@@ -173,7 +173,12 @@ function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   let simDt = emu ? 0 : dt * speed;
-  if (emu && session) emu.ingest(session.board.readEvents());
+  if (emu && session) {
+    emu.ingest(session.board.readEvents());
+    const eb = session.boards['kiln-c5-eboard'];
+    if (eb) emu.ingestEboard(eb.readEvents());
+    session.boards['kiln-c5-heaterboard']?.readEvents(); // drained (klippy reports the temperatures)
+  }
   while (simDt > 0) {
     const h = Math.min(0.05, simDt);
     printer.tick(h);
@@ -190,7 +195,7 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // for the console and tests
-Object.assign(window as unknown as Record<string, unknown>, { sim: { get printer() { return printer; }, moon, scene, panel } });
+Object.assign(window as unknown as Record<string, unknown>, { sim: { get printer() { return printer; }, moon, scene, panel, emu, klippy } });
 
 // The emulated printer: boot the board and klippy
 if (emulated && emu && klippy) {

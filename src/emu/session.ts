@@ -23,7 +23,8 @@ export interface SessionOptions {
 }
 
 export interface Session {
-  board: KilnBoard;
+  board: KilnBoard;            // the main board
+  boards: Record<string, KilnBoard>; // every MCU, by machine name
   gcode(line: string): void;
   addFile(name: string, text: string): void;  // into klippy's virtual_sdcard
   time(): number;              // the printer's time (s)
@@ -64,6 +65,7 @@ export async function startSession(o: SessionOptions): Promise<Session> {
          config: o.config, realTime: o.realTime, origin: location.origin });
   return {
     board,
+    boards: Object.fromEntries(specs.map((sp, i) => [sp.machine, all[i].board])),
     gcode: (line) => send({ kind: 'gcode', line }),
     addFile: (name, text) => send({ kind: 'file', name, text }),
     time: () => board.parkTime() / 1e9,

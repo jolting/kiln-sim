@@ -530,15 +530,16 @@ static void analog_set(int port, int pin, uint32_t level)
  * warms the thermistor (C2) through G. Fitted to Kiln OS's PID values for
  * the real hotend (pid_Kp 24.142, Ki 4.299, Kd 33.895, from Klipper's
  * PID_CALIBRATE relay test: oscillation period 2 Kp/Ki = 11.2 s, ultimate
- * gain Kp/0.6): this model gives 11.3 s and a similar amplitude, and about
- * 110 s from 25 to 200 C. Kiln's PID then peaks about 12 C over its target.
+ * gain Kp/0.6) and to how a tuned hotend behaves under them: this model
+ * gives a 10.6 s relay period; Kiln's PID reaches 199 C from 25 C in about
+ * 27 s, peaks 4.5 C over and stays within 1 C from about 40 s.
  */
 #define HOTENDS 4
 #define HOTEND_POWER_W 76.8
-#define HOTEND_BLOCK_J_PER_K 29.36
-#define HOTEND_SENSOR_J_PER_K 7.56
-#define HOTEND_COUPLING_W_PER_K 0.513
-#define HOTEND_LOSS_W_PER_K 0.113
+#define HOTEND_BLOCK_J_PER_K 5.33
+#define HOTEND_SENSOR_J_PER_K 2.43
+#define HOTEND_COUPLING_W_PER_K 0.526
+#define HOTEND_LOSS_W_PER_K 0.189
 #define AMBIENT_C 25.0
 typedef struct {
     int heater_port, heater_pin, sensor_port, sensor_pin;
@@ -568,7 +569,7 @@ static void hotend_advance(Hotend *h, int64_t now)
     double dt = (now - h->t_last) * 1e-9;
     double p = hotend_heating(h) ? HOTEND_POWER_W : 0.0;
     /* the two nodes in steps of at most 50 ms (the fastest time constant,
-     * C2/G, is about 15 s) */
+     * C2/G, is about 4.6 s) */
     int n = MAX(1, (int)ceil(dt / 0.05));
     double h1 = dt / n;
     for (int i = 0; i < n; i++) {
