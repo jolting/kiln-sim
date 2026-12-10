@@ -108,6 +108,7 @@ typedef struct QEMU_PACKED {
 #define KB_EV_COUNT 65536
 #define KB_FREE_RUN 1u   /* no real-time cap */
 #define KB_LOCKSTEP 2u   /* the host drives the clock */
+#define KB_ATTENTION 4u  /* lockstep: the host has work, park now */
 typedef struct {
     uint32_t magic;               /* 'KILN' */
     uint32_t version;
@@ -1795,6 +1796,7 @@ static void lockstep_tx(void)
 static void lockstep_park(int64_t now)
 {
     uint32_t seen = qatomic_read(&KB->run_seq);
+    qatomic_and(&KB->flags, ~KB_ATTENTION);
     KB->park_virt_ns = now;
     qatomic_store_release(&KB->park_seq, KB->park_seq + 1);
 #ifdef __EMSCRIPTEN__
@@ -1822,7 +1824,8 @@ static void vclock_pace(int64_t until_ns)
 {
     if (lockstep_on()) {
         int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-        if (now >= lockstep_limit() || until_ns > lockstep_limit()) {
+        if (now >= lockstep_limit() || until_ns > lockstep_limit()
+            || (qatomic_read(&KB->flags) & KB_ATTENTION)) {
             lockstep_park(now);
         }
         return;

@@ -33,6 +33,7 @@ const files = {};
 files['/klippy/chelper/c_helper.so'] = fs.readFileSync(path.join(SIM, 'public/klippy/c_helper.so'));
 files['/home/pyodide/greenlet.py'] = fs.readFileSync(path.join(SIM, 'py/greenlet.py'));
 files['/home/pyodide/kiln_lockstep.py'] = fs.readFileSync(path.join(SIM, 'py/kiln_lockstep.py'));
+globalThis.__statusCount = 0;
 files['/printer.cfg'] = fs.readFileSync(cfg);
 
 const GCODE = (process.env.GCODE ?? 'SET_PIN PIN=chamber_light VALUE=1').split('|').filter(Boolean);

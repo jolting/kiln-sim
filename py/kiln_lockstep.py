@@ -212,6 +212,29 @@ serialhdl.SerialReader.disconnect = _disconnect
 # Start
 ######################################################################
 
+# The objects the page shows (the panel's Moonraker-shaped status)
+STATUS_OBJECTS = ('webhooks', 'toolhead', 'gcode_move', 'print_stats',
+                  'virtual_sdcard', 'extruder', 'heater_bed', 'fan',
+                  'motion_report', 'idle_timeout', 'temperature_sensor ',
+                  'output_pin ', 'creator5_motor ')
+STATUS_PERIOD = 0.25
+
+def _publish_status(printer):
+    import json
+    def publish(eventtime):
+        status = {}
+        for name, obj in printer.lookup_objects():
+            if (name.startswith(STATUS_OBJECTS)
+                    and hasattr(obj, 'get_status')):
+                try:
+                    status[name] = obj.get_status(eventtime)
+                except Exception:
+                    logging.exception("status of %s", name)
+        status['kiln'] = {'eventtime': eventtime}
+        js.kilnHost.status(json.dumps(status, default=str))
+        return eventtime + STATUS_PERIOD
+    printer.get_reactor().register_timer(publish, printer.get_reactor().NOW)
+
 def run(config_file):
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format='%(message)s')
@@ -224,6 +247,7 @@ def run(config_file):
     while True:
         r = LockstepReactor()
         printer = klippy.Printer(r, None, start_args)
+        _publish_status(printer)
         res = printer.run()
         if res in ['exit', 'error_exit']:
             return res

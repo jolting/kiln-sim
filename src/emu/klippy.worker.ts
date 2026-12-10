@@ -1,0 +1,70 @@
+// Klippy (Pyodide) in lockstep with the emulated board, in a worker: the
+// page's rendering doesn't delay klippy's turns. The board itself runs on
+// QEMU's threads; this worker reaches its bridge through the shared wasm
+// memory the page hands over.
+//
+// Copyright (C) 2026  Hunter Laux
+// This file may be distributed under the terms of the GNU GPLv3 license.
+
+import { KilnBoard } from './kilnboard.js';
+import { setupKlippyHost } from './klippyhost.js';
+
+export type ToWorker =
+  | { kind: 'start'; memory: WebAssembly.Memory; base: number; config: string; realTime: boolean; origin: string }
+  | { kind: 'gcode'; line: string }
+  | { kind: 'realTime'; on: boolean };
+
+export type FromWorker =
+  | { kind: 'stage'; text: string }
+  | { kind: 'log'; text: string }
+  | { kind: 'response'; text: string }
+  | { kind: 'status'; status: Record<string, Record<string, unknown>> }
+  | { kind: 'exit'; result: string };
+
+const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
+let host: { gcode(l: string): void; run(c: string): Promise<unknown> } | null = null;
+const pending: string[] = [];
+let realTime = true;
+let base = { wall: 0, emu: 0 };
+let board: KilnBoard | null = null;
+
+async function start(m: Extract<ToWorker, { kind: 'start' }>) {
+  board = new KilnBoard(m.memory, m.base);
+  realTime = m.realTime;
+  post({ kind: 'stage', text: 'Loading Python and klippy…' });
+  const pyodideUrl = new URL('/pyodide/', m.origin).href;
+  const { loadPyodide } = await import(/* @vite-ignore */ pyodideUrl + 'pyodide.mjs');
+  const log = (text: string) => post({ kind: 'log', text });
+  const py = await loadPyodide({ indexURL: pyodideUrl, stdout: log, stderr: log });
+  await py.loadPackage(['cffi', 'jinja2']);
+  py.unpackArchive(await (await fetch(new URL('/klippy/klippy.zip', m.origin))).arrayBuffer(), 'zip', { extractDir: '/' });
+  const b = board;
+  base = { wall: performance.now(), emu: b.parkTime() / 1e9 };
+  const pace = async (to: number) => {
+    if (!realTime) return;
+    const wait = base.wall + (to - base.emu) * 1000 - performance.now();
+    if (wait > 1) await new Promise((r) => setTimeout(r, Math.min(wait, 1000)));
+  };
+  host = await setupKlippyHost({
+    py, board: b, files: {}, pace,
+    onResponse: (text: string) => post({ kind: 'response', text }),
+    onStatus: (status: Record<string, Record<string, unknown>>) => post({ kind: 'status', status }),
+  });
+  for (const l of pending.splice(0)) host.gcode(l);
+  post({ kind: 'stage', text: '' });
+  host.run(m.config).then(
+    (r) => post({ kind: 'exit', result: String(r) }),
+    (e) => post({ kind: 'exit', result: `error: ${e}` }));
+}
+
+self.onmessage = (e: MessageEvent<ToWorker>) => {
+  const m = e.data;
+  if (m.kind === 'start') start(m).catch((err) => post({ kind: 'exit', result: `could not start: ${err}` }));
+  else if (m.kind === 'gcode') {
+    if (host) host.gcode(m.line);
+    else pending.push(m.line);
+  } else if (m.kind === 'realTime') {
+    realTime = m.on;
+    if (board) base = { wall: performance.now(), emu: board.parkTime() / 1e9 };
+  }
+};
