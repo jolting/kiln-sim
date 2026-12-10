@@ -15,11 +15,10 @@ once. Disabled, or on the external reference clock (whose next edge can
 be many cycles away), keep the current behaviour: the counter reads 0
 and the reload at the next edge takes SYST_RVR as it is then.
 
-Add a qtest (mps2-an385) for the one-shot idiom, a SYST_CVR write while
-disabled and one on the reference clock.
-
-Tested: make check-qtest-arm's new armv7m-systick-test fails on the
-one-shot idiom without this change and passes with it.
+Add a qtest (mps2-an385) for the one-shot idiom (twice, the second time
+from the stopped timer), a SYST_CVR write while disabled and one on the
+reference clock. Without this change the one-shot case fails; the other
+two pass with and without it.
 
 --- a/hw/timer/armv7m_systick.c
 +++ b/hw/timer/armv7m_systick.c
@@ -69,7 +68,7 @@ one-shot idiom without this change and passes with it.
    (config_all_devices.has_key('CONFIG_PFLASH_CFI02') and
 --- /dev/null
 +++ b/tests/qtest/armv7m-systick-test.c
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,137 @@
 +/*
 + * QTest testcase for the Armv7-M SysTick timer: SYST_CVR writes
 + *
@@ -79,7 +78,7 @@ one-shot idiom without this change and passes with it.
 + */
 +
 +#include "qemu/osdep.h"
-+#include "libqtest-single.h"
++#include "libqtest.h"
 +
 +/*
 + * mps2-an385: a Cortex-M3 at 25MHz (40ns per processor clock tick) with
@@ -96,20 +95,13 @@ one-shot idiom without this change and passes with it.
 +#define CSR_CLKSOURCE (1 << 2)
 +#define CSR_COUNTFLAG (1 << 16)
 +
-+static void systick_reset(void)
-+{
-+    writel(SYST_CSR, 0);
-+    writel(SYST_RVR, 0);
-+    writel(SYST_CVR, 0);
-+}
-+
 +/* Free running on the processor clock, COUNTFLAG clear */
-+static void systick_run_cpuclk(void)
++static void systick_run_cpuclk(QTestState *qts)
 +{
-+    writel(SYST_RVR, 0xffffff);
-+    writel(SYST_CSR, CSR_ENABLE | CSR_CLKSOURCE);
-+    clock_step(CPU_TICK_NS * 100);
-+    readl(SYST_CSR);
++    qtest_writel(qts, SYST_RVR, 0xffffff);
++    qtest_writel(qts, SYST_CSR, CSR_ENABLE | CSR_CLKSOURCE);
++    qtest_clock_step(qts, CPU_TICK_NS * 100);
++    qtest_readl(qts, SYST_CSR);
 +}
 +
 +/*
@@ -117,31 +109,38 @@ one-shot idiom without this change and passes with it.
 + * the reload on the next clock edge takes n, so the timer counts n ticks
 + * once and then stops
 + */
-+static void test_oneshot_cpuclk(void)
++static void oneshot(QTestState *qts)
 +{
 +    uint32_t cvr;
 +
-+    systick_reset();
-+    systick_run_cpuclk();
++    qtest_writel(qts, SYST_RVR, 1000);
++    qtest_writel(qts, SYST_CVR, 0);
++    qtest_writel(qts, SYST_RVR, 0);
 +
-+    writel(SYST_RVR, 1000);
-+    writel(SYST_CVR, 0);
-+    writel(SYST_RVR, 0);
-+
-+    clock_step(CPU_TICK_NS * 500);
-+    cvr = readl(SYST_CVR);
++    qtest_clock_step(qts, CPU_TICK_NS * 500);
++    cvr = qtest_readl(qts, SYST_CVR);
 +    g_assert_cmpuint(cvr, >=, 498);
 +    g_assert_cmpuint(cvr, <=, 502);
-+    g_assert_cmpuint(readl(SYST_CSR) & CSR_COUNTFLAG, ==, 0);
++    g_assert_cmpuint(qtest_readl(qts, SYST_CSR) & CSR_COUNTFLAG, ==, 0);
 +
 +    /* counts down to 0, then stops: SYST_RVR is 0 */
-+    clock_step(CPU_TICK_NS * 600);
-+    g_assert_cmpuint(readl(SYST_CSR) & CSR_COUNTFLAG, !=, 0);
-+    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
-+    clock_step(CPU_TICK_NS * 2000);
-+    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++    qtest_clock_step(qts, CPU_TICK_NS * 600);
++    g_assert_cmpuint(qtest_readl(qts, SYST_CSR) & CSR_COUNTFLAG, !=, 0);
++    g_assert_cmpuint(qtest_readl(qts, SYST_CVR), ==, 0);
++    qtest_clock_step(qts, CPU_TICK_NS * 2000);
++    g_assert_cmpuint(qtest_readl(qts, SYST_CVR), ==, 0);
++}
 +
-+    systick_reset();
++static void test_oneshot_cpuclk(void)
++{
++    QTestState *qts = qtest_init("-machine mps2-an385");
++
++    systick_run_cpuclk(qts);
++    oneshot(qts);
++    /* again, from the stopped timer */
++    oneshot(qts);
++
++    qtest_quit(qts);
 +}
 +
 +/*
@@ -150,22 +149,22 @@ one-shot idiom without this change and passes with it.
 + */
 +static void test_cvr_write_disabled(void)
 +{
++    QTestState *qts = qtest_init("-machine mps2-an385");
 +    uint32_t cvr;
 +
-+    systick_reset();
-+    writel(SYST_CSR, CSR_CLKSOURCE);
-+    writel(SYST_RVR, 100);
-+    writel(SYST_CVR, 0);
-+    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++    qtest_writel(qts, SYST_CSR, CSR_CLKSOURCE);
++    qtest_writel(qts, SYST_RVR, 100);
++    qtest_writel(qts, SYST_CVR, 0);
++    g_assert_cmpuint(qtest_readl(qts, SYST_CVR), ==, 0);
 +
-+    writel(SYST_RVR, 500);
-+    writel(SYST_CSR, CSR_ENABLE | CSR_CLKSOURCE);
-+    clock_step(CPU_TICK_NS * 100);
-+    cvr = readl(SYST_CVR);
++    qtest_writel(qts, SYST_RVR, 500);
++    qtest_writel(qts, SYST_CSR, CSR_ENABLE | CSR_CLKSOURCE);
++    qtest_clock_step(qts, CPU_TICK_NS * 100);
++    cvr = qtest_readl(qts, SYST_CVR);
 +    g_assert_cmpuint(cvr, >=, 395);
 +    g_assert_cmpuint(cvr, <=, 405);
 +
-+    systick_reset();
++    qtest_quit(qts);
 +}
 +
 +/*
@@ -175,42 +174,35 @@ one-shot idiom without this change and passes with it.
 + */
 +static void test_cvr_write_refclk(void)
 +{
-+    systick_reset();
-+    writel(SYST_RVR, 0xffffff);
-+    writel(SYST_CSR, CSR_ENABLE);
-+    clock_step(REF_TICK_NS * 10);
-+    readl(SYST_CSR);
++    QTestState *qts = qtest_init("-machine mps2-an385");
 +
-+    writel(SYST_RVR, 1000);
-+    writel(SYST_CVR, 0);
-+    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
-+    writel(SYST_RVR, 0);
++    qtest_writel(qts, SYST_RVR, 0xffffff);
++    qtest_writel(qts, SYST_CSR, CSR_ENABLE);
++    qtest_clock_step(qts, REF_TICK_NS * 10);
++    qtest_readl(qts, SYST_CSR);
++
++    qtest_writel(qts, SYST_RVR, 1000);
++    qtest_writel(qts, SYST_CVR, 0);
++    g_assert_cmpuint(qtest_readl(qts, SYST_CVR), ==, 0);
++    qtest_writel(qts, SYST_RVR, 0);
 +
 +    /* the next edge reloaded 0: it doesn't count */
-+    clock_step(REF_TICK_NS * 10);
-+    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
-+    clock_step(REF_TICK_NS * 2000);
-+    g_assert_cmpuint(readl(SYST_CVR), ==, 0);
++    qtest_clock_step(qts, REF_TICK_NS * 10);
++    g_assert_cmpuint(qtest_readl(qts, SYST_CVR), ==, 0);
++    qtest_clock_step(qts, REF_TICK_NS * 2000);
++    g_assert_cmpuint(qtest_readl(qts, SYST_CVR), ==, 0);
 +
-+    systick_reset();
++    qtest_quit(qts);
 +}
 +
 +int main(int argc, char **argv)
 +{
-+    int r;
-+
 +    g_test_init(&argc, &argv, NULL);
-+
-+    qtest_start("-machine mps2-an385");
 +
 +    qtest_add_func("/armv7m-systick/oneshot-cpuclk", test_oneshot_cpuclk);
 +    qtest_add_func("/armv7m-systick/cvr-write-disabled",
 +                   test_cvr_write_disabled);
 +    qtest_add_func("/armv7m-systick/cvr-write-refclk", test_cvr_write_refclk);
 +
-+    r = g_test_run();
-+
-+    qtest_end();
-+
-+    return r;
++    return g_test_run();
 +}
