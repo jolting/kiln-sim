@@ -1,26 +1,41 @@
 From: Hunter Laux
 Subject: [PATCH] target/arm: M-profile exception return without a longjmp
 
-An exception return raised EXCP_EXCEPTION_EXIT from inside the TB, which
-leaves it by cpu_loop_exit()'s longjmp: costly where longjmp is emulated
-(Emscripten). Mark the exception pending in a helper and leave the TB
-normally instead; cpu_handle_interrupt() returns at once when an
-exception is pending, so cpu_handle_exception() takes it first, as it
-would have after the longjmp.
+An exception return raised EXCP_EXCEPTION_EXIT from inside the TB with
+gen_exception_internal(), which leaves the TB by cpu_loop_exit()'s
+longjmp: cheap natively, but costly where longjmp is emulated
+(Emscripten, where it is a JS exception, on every interrupt return of a
+firmware with a fast control loop).
+
+Instead the TB sets exception_index in a helper (which also sets
+can_do_io, as cpu_loop_exit() does: do_v7m_exception_exit() reads the
+icount clock) and exits normally. cpu_handle_interrupt() returns at once
+when an exception is pending, so cpu_handle_exception() takes it before
+any interrupt, as it would have after the longjmp. The exception still
+goes through cpu_handle_exception() rather than a helper calling
+do_v7m_exception_exit() directly: that keeps its plugin, tracing and
+replay hooks and restarts the TB loop on the new state. The check in
+cpu_handle_interrupt() is general: any TB may raise a synchronous
+exception this way.
+
+The single-step branch is gone: ss_active is never set on M-profile
+(MDSCR_EL1.SS is A-profile), and this path is M-profile only.
 
 --- a/target/arm/tcg/translate.c
 +++ b/target/arm/tcg/translate.c
-@@ -833,7 +833,12 @@
+@@ -831,9 +831,14 @@
+      * gen_ss_advance(s) does nothing on M profile currently but
+      * calling it is conceptually the right thing as we have executed
       * this instruction (compare SWI, HVC, SMC handling).
++     *
++     * The exception is left pending and the TB exits normally (no
++     * longjmp): cpu_exec_loop() takes a pending exception before
++     * anything else (see cpu_handle_interrupt()).
       */
      gen_ss_advance(s);
 -    gen_exception_internal(EXCP_EXCEPTION_EXIT);
-+    if (s->ss_active) {
-+        gen_exception_internal(EXCP_EXCEPTION_EXIT);
-+    } else {
-+        gen_helper_v7m_excret_pending(tcg_env);
-+        tcg_gen_exit_tb(NULL, 0);
-+    }
++    gen_helper_v7m_excret_pending(tcg_env);
++    tcg_gen_exit_tb(NULL, 0);
  }
  
  static inline void gen_bxns(DisasContext *s, int rm)
@@ -58,13 +73,14 @@ would have after the longjmp.
                                          uint32_t syndrome, uint32_t target_el)
 --- a/accel/tcg/cpu-exec.c
 +++ b/accel/tcg/cpu-exec.c
-@@ -791,6 +791,14 @@
+@@ -791,6 +791,15 @@
          return false;
      }
  
 +    /*
-+     * An exception a TB left pending without a longjmp (Arm M-profile
-+     * exception return): cpu_handle_exception takes it first
++     * A TB may raise a synchronous exception without a longjmp: it sets
++     * exception_index and exits normally. cpu_handle_exception() must
++     * take it before any interrupt, as it would have after the longjmp.
 +     */
 +    if (unlikely(cpu->exception_index >= 0)) {
 +        return true;

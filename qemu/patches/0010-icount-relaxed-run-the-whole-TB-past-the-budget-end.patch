@@ -11,7 +11,7 @@ flight before it takes an interrupt.
 
 --- a/accel/tcg/cpu-exec.c
 +++ b/accel/tcg/cpu-exec.c
-@@ -935,7 +935,17 @@
+@@ -936,7 +936,17 @@
      if (insns_left > 0 && insns_left < tb->icount)  {
          assert(insns_left <= CF_COUNT_MASK);
          assert(cpu->icount_extra == 0);
