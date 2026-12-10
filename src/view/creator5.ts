@@ -239,7 +239,7 @@ export class Creator5Model {
     b.box(M.body, X0, X1, OYf, Yf, BASE, LOW - 16);
     b.box(M.body, X0, X1, Yb, OYb, BASE, LOW - 16);
     // the -Y panel's exterior intake (the duct inside, buildChamber)
-    for (let h = BASE + 50; h < BASE + 130; h += 12) b.box(M.black, X1 - 160, X1 - 50, OYf - 2, OYf, h, h + 6);
+    for (let h = BASE + 50; h < BASE + 130; h += 12) b.box(M.black, X0 + 50, X0 + 160, OYf - 2, OYf, h, h + 6);
     // +X: stiles around the door, the one under the screen (+Y) wider
     b.box(M.body, OX1 - 4, OX1, OYf, Yf + 6, BASE, LOW - band);
     b.box(M.body, OX1 - 4, OX1, Yb - 30, OYb, BASE, LOW - band);
@@ -302,7 +302,8 @@ export class Creator5Model {
     const light = mat(0xffffff, { emissive: new THREE.Color(0xeaf2ff), emissiveIntensity: 1.2 });
     b.box(light, X1 - 8, X1 - 2, Yf + 30, Yb - 50, LOW - 54, LOW - 48);
     // ductwork on the closed -Y panel, between the lead screws: a fan
-    // draws from the interior intake low down (and the exterior intake)
+    // draws from the interior intake (door end, filtered) and the exterior
+    // intake (toward -X)
     // and blows out of a slot across the chamber at the bed's top level
     const [px0] = this.profile.min;
     const [px1] = this.profile.max;
@@ -311,19 +312,20 @@ export class Creator5Model {
     const top = this.nozzleY + 10;
     b.box(M.bodyDark, dx0, dx1, Yf, Yf + 22, BASE + 30, top);
     b.box(M.black, dx0 + 20, dx1 - 20, Yf + 22, Yf + 24, top - 26, top - 12); // outlet
+    // the interior intake at the door's end (+X), behind a filter pad
     for (let h = BASE + 45; h < BASE + 125; h += 10) {
-      b.box(M.black, (dx0 + dx1) / 2 - 60, (dx0 + dx1) / 2 + 60, Yf + 22, Yf + 24, h, h + 5); // intake
+      b.box(M.black, dx1 - 130, dx1 - 10, Yf + 22, Yf + 24, h, h + 5);
     }
+    b.box(mat(0xd9d4c4, { roughness: 0.95, metalness: 0 }), dx1 - 126, dx1 - 14, Yf + 24, Yf + 30, BASE + 41, BASE + 129);
     b.into(this.root);
     const lamp = new THREE.PointLight(0xf2f6ff, 0.55, 0, 0);
     lamp.position.set(X1 - 40, LOW - 70, -(Yf + Yb) / 2);
     this.root.add(lamp);
-    // the duct's fan, behind the interior intake
-    const [qx0] = this.profile.min;
+    // the duct's fan, inside it behind the interior intake (+X end)
     const [qx1] = this.profile.max;
     const ex = makeFan(38, M.black, M.fanBlade);
     ex.fan.rotation.x = Math.PI / 2;
-    ex.fan.position.set((qx0 + qx1) / 2, BASE + 85, -(Yf + 26));
+    ex.fan.position.set(qx1 - 50 - 70, BASE + 85, -(Yf + 12));
     this.root.add(ex.fan);
     this.chamberFans.push(ex.rotor);
   }
