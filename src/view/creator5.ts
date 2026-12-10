@@ -144,6 +144,7 @@ export class Creator5Model {
   private belts: THREE.Mesh[] = [];
   private activeTube!: THREE.Mesh;
   private tubeAt = new THREE.Vector3(NaN, NaN, NaN);
+  private activeTop = new THREE.Vector3(0, 82, 0); // the held tool's coupler
   private tubeM = mat(C.tube, { roughness: 0.7, metalness: 0 });
   private M = {
     body: mat(C.body, { metalness: 0.35, roughness: 0.5 }),
@@ -427,35 +428,53 @@ export class Creator5Model {
     }
   }
 
-  // A tool head, origin at the nozzle tip: light gray shell, a cooling fan
-  // low on the front with a duct to each side of the nozzle, the brass
-  // filament coupler on top, the black mount plate with its pins at the back
-  private makeHead(tip: THREE.Material, withCarriage: boolean): { head: THREE.Group; rotor: THREE.Group; top: THREE.Vector3 } {
+  // An exchangeable tool, origin at the nozzle tip: only its extruder gears
+  // (a compact housing with the drive gears on its side) and the hot end
+  // under them, the brass filament coupler on top for its tube
+  private makeTool(tip: THREE.Material): { tool: THREE.Group; top: THREE.Vector3 } {
     const { M } = this;
-    const head = new THREE.Group();
+    const tool = new THREE.Group();
     const b = new Batch();
-    b.box(M.shell, -22, 22, -22, 22, 40, 112); // body
-    b.box(M.shell, -18, 18, -22, 22, 112, 120); // top
-    b.box(M.shell, -22, 22, -26, 6, 14, 40); // lower front: fan and ducts
-    for (const s of [-1, 1]) b.box(M.bodyDark, s * 15 - 6, s * 15 + 6, -26, -10, 8, 20); // duct outlets
-    b.box(M.black, -22, 22, 22, 26, 30, 118); // mount plate
-    for (const [x, h] of [[-12, 100], [12, 100], [0, 50]]) b.cyl(M.silver, 2.5, x, 27, h - 3, h + 3, 8);
-    b.box(M.black, -4, 4, 6, 12, 2, 14); // leveling sensor
-    b.cyl(M.brass, 7, 0, 0, 120, 128, 12); // filament coupler
-    b.cyl(M.ptfe, 3.2, 0, 0, 128, 132, 10);
+    b.box(M.shell, -15, 15, -13, 13, 34, 70); // gear housing
+    b.box(M.bodyDark, -15, 15, 13, 16, 40, 66); // its back: the coupling the carriage drives
+    for (const [z, r] of [[52, 8], [52, 5.5]]) b.cyl(r === 8 ? M.silver : M.brass, r, -15.5, 0, z - 4, z + 4, 18); // drive gears, seen through the side
+    b.cyl(M.brass, 6, 0, 0, 70, 78, 12); // filament coupler
+    b.cyl(M.ptfe, 3.2, 0, 0, 78, 82, 10);
+    b.cyl(M.silver, 3, 0, 0, 14, 34, 10); // heat break
     b.box(M.silver, -8, 8, -8, 8, 5, 14); // heater block
-    b.cyl(M.silver, 3, 0, 0, 14, 30, 10); // heat break
-    if (withCarriage) b.box(M.bodyDark, -26, 26, 26, this.BEAM_DY - 14, 60, 122); // carriage on the beam
-    b.into(head);
+    b.into(tool);
     const cone = new THREE.Mesh(new THREE.ConeGeometry(3.5, 5, 14), tip);
     cone.rotation.x = Math.PI;
     cone.position.y = 2.5;
-    head.add(cone);
-    const { fan, rotor } = makeFan(13, M.black, M.fanBlade);
+    tool.add(cone);
+    return { tool, top: new THREE.Vector3(0, 82, 0) };
+  }
+
+  // The carriage on the beam, origin at the held tool's nozzle tip: a
+  // frame open at the front for the tool, the extruder motor on top (one
+  // motor for whichever tool it holds), the part cooling fan on the front
+  // with a blower duct to each side of the nozzle, the probe pin, and the
+  // mount plate with its pins at the back
+  private makeCarriage(): { carriage: THREE.Group; rotor: THREE.Group } {
+    const { M } = this;
+    const carriage = new THREE.Group();
+    const b = new Batch();
+    b.box(M.black, -26, 26, 16, 22, 18, 124); // mount plate the tool docks against
+    for (const [x, h] of [[-12, 100], [12, 100], [0, 46]]) b.cyl(M.silver, 2.5, x, 15, h - 3, h + 3, 8);
+    for (const sx of [-1, 1]) b.box(M.shell, sx * 26 - (sx > 0 ? 6 : 0), sx * 26 + (sx < 0 ? 6 : 0), -18, 16, 18, 96); // side cheeks
+    b.box(M.shell, -26, 26, -18, 22, 96, 124); // top housing
+    b.box(M.bodyDark, -14, 14, -4, 22, 102, 128); // extruder motor
+    b.cyl(M.silver, 4, 0, 6, 70, 102, 10); // its shaft down to the tool's coupling
+    b.box(M.shell, -26, 26, -30, -18, 18, 62); // front: the part cooling fan's housing
+    for (const sx of [-1, 1]) b.box(M.bodyDark, sx * 17 - 6, sx * 17 + 6, -26, -8, 6, 18); // blower ducts by the nozzle
+    b.box(M.black, -22, -16, 8, 14, 0, 18); // probe pin (the toolhead board's leveling sensor)
+    b.box(M.bodyDark, -26, 26, 22, this.BEAM_DY - 14, 60, 122); // carriage block on the beam
+    b.into(carriage);
+    const { fan, rotor } = makeFan(14, M.black, M.fanBlade);
     fan.rotation.x = Math.PI / 2;
-    fan.position.set(0, 27, 26.5);
-    head.add(fan);
-    return { head, rotor, top: new THREE.Vector3(0, 132, 0) };
+    fan.position.set(0, 40, 30.5);
+    carriage.add(fan);
+    return { carriage, rotor };
   }
 
   // The tube from a head's coupler: up into the hood, over and down the back
@@ -473,24 +492,28 @@ export class Creator5Model {
 
   private buildHeads(): void {
     const { M, nozzleY } = this;
-    const active = this.makeHead(this.nozzleTip, true);
-    this.head.add(active.head);
-    this.fanBlades = active.rotor;
+    const carriage = this.makeCarriage();
+    this.head.add(carriage.carriage);
+    this.fanBlades = carriage.rotor;
+    const active = this.makeTool(this.nozzleTip);
+    this.head.add(active.tool);
+    this.activeTop = active.top;
     // the dock rail along the back wall and four cradles hanging from it
     const b = new Batch();
     const Y = this.dockY;
     const dh = nozzleY + 18; // docked nozzles sit a little higher
-    b.box(M.bodyDark, this.X0, this.X1, this.Yb - 20, this.Yb - 6, dh + 60, dh + 140);
+    b.box(M.bodyDark, this.X0, this.X1, this.Yb - 20, this.Yb - 6, dh + 30, dh + 100);
     const parkedTip = mat(C.brass, { metalness: 0.9, roughness: 0.3 });
     for (let i = 0; i < 4; i++) {
       const X = this.dockX[i];
-      b.box(M.shell, X - 30, X + 30, Y + 26, this.Yb - 20, dh + 70, dh + 128); // cradle
-      for (const s of [-1, 1]) b.box(M.shell, X + s * 26 - 4, X + s * 26 + 4, Y - 22, this.Yb - 20, dh + 118, dh + 128);
-      const parked = this.makeHead(parkedTip, false);
-      parked.head.position.set(X, dh, -Y);
-      this.root.add(parked.head);
-      this.docked.push(parked.head);
-      const tube = this.tube(this.tubePath(parked.head.position.clone().add(parked.top), X));
+      b.box(M.shell, X - 24, X + 24, Y + 16, this.Yb - 20, dh + 34, dh + 80); // cradle
+      // arms around the tool's gear housing
+      for (const s of [-1, 1]) b.box(M.shell, X + s * 19 - 3, X + s * 19 + 3, Y - 14, this.Yb - 20, dh + 56, dh + 64);
+      const parked = this.makeTool(parkedTip);
+      parked.tool.position.set(X, dh, -Y);
+      this.root.add(parked.tool);
+      this.docked.push(parked.tool);
+      const tube = this.tube(this.tubePath(parked.tool.position.clone().add(parked.top), X));
       this.dockTubes.push(tube);
       this.root.add(tube);
     }
@@ -575,7 +598,7 @@ export class Creator5Model {
     // the active head's tube follows it (rebuilt when it moved)
     if (Math.abs(this.tubeAt.x - x) + Math.abs(this.tubeAt.y - y) + Math.abs(this.tubeAt.z - t) > 1.5) {
       this.tubeAt.set(x, y, t);
-      this.tube(this.tubePath(new THREE.Vector3(x, this.nozzleY + 132, -y), this.dockX[t]), this.activeTube);
+      this.tube(this.tubePath(new THREE.Vector3(x, this.nozzleY + this.activeTop.y, -y), this.dockX[t]), this.activeTube);
     }
     // chamber fans: full speed while printing, idling otherwise
     const spin = printer.printState === 'printing' ? 1 : 0.15;
