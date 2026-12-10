@@ -6,22 +6,29 @@ exactly, so an entry with flags in it (TLB_MMIO, TLB_NOTDIRTY,
 TLB_WATCHPOINT...) never matched: every eviction of an MMIO page meant a
 full refill (a page table or MPU walk). With 1K pages and a 256-entry TLB,
 an M-profile core's peripherals (0x4000xxxx, 0x5802xxxx, 0xe0001000) and
-its RAM and flash collide at the same index. Match the page and the
-invalid bit only, as tlb_hit_page() does; the caller reads the flags
-from the entry it hits.
+its RAM and flash collide at the same index: a Cortex-M7 firmware refilled
+about 215k times a second, a few hundred after this change.
+
+Match with tlb_hit_page(), as the main TLB does: the page and the invalid
+bit, so an invalid entry (a sub-page one, marked TLB_INVALID_MASK) still
+doesn't match. The callers (probe_access_internal(), mmu_lookup1(),
+atomic_mmu_lookup()) all read the flags from the entry they hit after the
+swap, as they do after a main TLB hit, so an MMIO or not-dirty entry
+still takes its slow path.
 
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
-@@ -1315,7 +1315,11 @@
+@@ -1315,7 +1315,12 @@
          CPUTLBEntry *vtlb = &cpu->neg.tlb.d[mmu_idx].vtable[vidx];
          uint64_t cmp = tlb_read_idx(vtlb, access_type);
  
 -        if (cmp == page) {
 +        /*
 +         * Match the page whatever the entry's flags (TLB_MMIO,
-+         * TLB_NOTDIRTY...): the caller reads them from the entry it hits
++         * TLB_NOTDIRTY...): the caller reads them from the entry it hits.
++         * An invalid entry (a sub-page one) still doesn't match.
 +         */
-+        if ((cmp & (TARGET_PAGE_MASK | TLB_INVALID_MASK)) == page) {
++        if (tlb_hit_page(cmp, page)) {
              /* Found entry in victim tlb, swap tlb and iotlb.  */
              CPUTLBEntry tmptlb, *tlb = &cpu_tlb_fast(cpu, mmu_idx)->table[index];
  
