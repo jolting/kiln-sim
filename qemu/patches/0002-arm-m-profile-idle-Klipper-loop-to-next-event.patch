@@ -3,8 +3,26 @@ arm m-profile: idle Klipper's Cortex-M7 loop to the next timer event
 Klipper's M7 irq_wait is "cpsie i; nop; cpsid i" (no wfi). Under icount,
 when nothing is pending just after the cpsie, use up the rest of the
 budget slice, which ends at the next timer deadline: the clock goes
-straight to that event as through a wfi. KILN_IDLE_WFI=0 turns it off.
+straight to that event as through a wfi. A machine can hold the clock to
+wall time through arm_kiln_idle_pace, called first without the BQL.
+KILN_IDLE_WFI=0 turns it off.
 
+diff --git a/target/arm/cpu.h b/target/arm/cpu.h
+index c0492c8..205b004 100644
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -2716,4 +2716,11 @@ extern const uint64_t pred_esz_masks[5];
+ #define LOG2_TAG_GRANULE 4
+ #define TAG_GRANULE      (1 << LOG2_TAG_GRANULE)
+ 
++/*
++ * Kiln simulator: called by the M-profile idle helper (helper_kiln_idle)
++ * before the clock jumps to the next timer event at @until_ns, without
++ * the BQL; a machine may sleep in it to hold the clock to wall time.
++ */
++extern void (*arm_kiln_idle_pace)(int64_t until_ns);
++
+ #endif
 diff --git a/target/arm/tcg/helper-defs.h b/target/arm/tcg/helper-defs.h
 index 0077aeb..97f89a6 100644
 --- a/target/arm/tcg/helper-defs.h
@@ -18,7 +36,7 @@ index 0077aeb..97f89a6 100644
  
  DEF_HELPER_2(v7m_bxns, void, env, i32)
 diff --git a/target/arm/tcg/m_helper.c b/target/arm/tcg/m_helper.c
-index 33c9e7c..27aba35 100644
+index 33c9e7c..fc1d005 100644
 --- a/target/arm/tcg/m_helper.c
 +++ b/target/arm/tcg/m_helper.c
 @@ -24,6 +24,7 @@
@@ -29,7 +47,7 @@ index 33c9e7c..27aba35 100644
  
  static void v7m_msr_xpsr(CPUARMState *env, uint32_t mask,
                           uint32_t reg, uint32_t val)
-@@ -2578,6 +2579,25 @@ uint32_t HELPER(v7m_mrs)(CPUARMState *env, uint32_t reg)
+@@ -2578,6 +2579,40 @@ uint32_t HELPER(v7m_mrs)(CPUARMState *env, uint32_t reg)
      }
  }
  
@@ -41,12 +59,27 @@ index 33c9e7c..27aba35 100644
 + * clock goes straight to that event as it would through a wfi. With an
 + * interrupt pending, do nothing: it is taken at the end of this block.
 + */
++void (*arm_kiln_idle_pace)(int64_t until_ns);
++
 +void HELPER(kiln_idle)(CPUARMState *env)
 +{
 +    CPUState *cs = env_cpu(env);
 +
 +    if (!icount_enabled() || (cs->interrupt_request & CPU_INTERRUPT_HARD)) {
 +        return;
++    }
++    if (arm_kiln_idle_pace) {
++        /*
++         * The machine may hold the clock to wall time: it sleeps here,
++         * where the vCPU holds no lock, until wall time reaches the
++         * event. An interrupt raised meanwhile (a host's bytes) is
++         * taken now, without the jump.
++         */
++        int64_t left = cs->neg.icount_decr.u16.low + cs->icount_extra;
++        arm_kiln_idle_pace(icount_get() + icount_to_ns(left));
++        if (cs->interrupt_request & CPU_INTERRUPT_HARD) {
++            return;
++        }
 +    }
 +    cs->neg.icount_decr.u16.low = 0;
 +    cs->icount_extra = 0;

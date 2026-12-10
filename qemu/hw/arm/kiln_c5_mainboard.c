@@ -1627,13 +1627,13 @@ static QEMUTimer *vclock_timer;
 static int64_t vclock_prev_virt, vclock_prev_host;
 static int64_t vclock_virt0, vclock_host0; /* for the real-time cap */
 /*
- * The clock page's period, and the most the emulated clock may lead wall
- * time. The core skips idle time to the next event (helper_kiln_idle), so
- * the emulated clock moves in jumps; a host on wall time (native klippy)
- * interpolates between updates, so both are kept short.
+ * The clock page's period (a host on wall time, native klippy,
+ * interpolates between updates: kept short), the shortest sleep worth
+ * taking at an idle jump, and the lead allowed to code that never idles.
  */
 #define VCLOCK_PERIOD_NS 20000
-#define VCLOCK_MAX_LEAD_NS 20000
+#define VCLOCK_MIN_SLEEP_NS 2000
+#define VCLOCK_BUSY_LEAD_NS 2000000
 
 static int64_t host_raw_ns(void)
 {
@@ -1648,6 +1648,54 @@ static int64_t host_raw_ns(void)
 /* KILN_FREE_RUN=1: no real-time cap, for a host that also runs on this
  * clock (klippy in the page) or no host at all */
 static bool vclock_free_run;
+
+/*
+ * Free-running or not (the page can switch it any time). Back from
+ * free-running, wall time starts again from here: the clock doesn't wait
+ * for wall time to catch up with the lead it took. vCPU thread only.
+ */
+static bool vclock_is_free_run(void)
+{
+    static bool was_free;
+    bool free = vclock_free_run || (KB && (qatomic_read(&KB->flags) & KB_FREE_RUN));
+    if (was_free && !free) {
+        vclock_virt0 = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        vclock_host0 = host_raw_ns();
+    }
+    was_free = free;
+    return free;
+}
+
+static void vclock_sleep_ns(int64_t ns)
+{
+#ifdef __EMSCRIPTEN__
+    /* Emscripten's nanosleep spins; a futex wait blocks the thread */
+    static uint32_t never;
+    emscripten_futex_wait(&never, 0, ns / 1e6);
+#else
+    struct timespec ts = { ns / 1000000000, ns % 1000000000 };
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
+    }
+#endif
+}
+
+/*
+ * Never ahead of wall time: klippy runs on this clock but sleeps in real
+ * time, so it may only ever wake early. The core skips idle time straight
+ * to the next event (helper_kiln_idle), the jump that leads: it calls
+ * this first, without the big lock (the main loop moves the host's
+ * serial bytes meanwhile), and this sleeps until wall time gets there.
+ */
+static void vclock_pace(int64_t until_ns)
+{
+    if (!vclock || vclock_is_free_run()) {
+        return;
+    }
+    int64_t lead = (until_ns - vclock_virt0) - (host_raw_ns() - vclock_host0);
+    if (lead > VCLOCK_MIN_SLEEP_NS) {
+        vclock_sleep_ns(lead);
+    }
+}
 
 static void vclock_update(void *opaque)
 {
@@ -1676,35 +1724,13 @@ static void vclock_update(void *opaque)
     smp_wmb();
     qatomic_set(&vclock->seq, vclock->seq + 1);
     /*
-     * Never ahead of wall time: klippy runs on this clock but sleeps in
-     * real time, so it may only ever wake early. With -icount sleep=off
-     * (idle time jumps straight to the next event, every event in turn)
-     * this is what keeps the emulated clock from running away.
+     * Code that never idles can also run ahead: then sleep here, keeping
+     * the big lock (dropping it in a timer callback deadlocks the
+     * clock's disabling at shutdown, qemu_clock_enable)
      */
     int64_t lead = (v - vclock_virt0) - (h - vclock_host0);
-    bool free_run = vclock_free_run ||
-                    (KB && (qatomic_read(&KB->flags) & KB_FREE_RUN));
-    if (lead > VCLOCK_MAX_LEAD_NS && !free_run) {
-        /*
-         * Without the big lock: the main loop moves the host's serial
-         * bytes meanwhile (holding it here made every round trip wait)
-         */
-        bool locked = bql_locked();
-        if (locked) {
-            bql_unlock();
-        }
-#ifdef __EMSCRIPTEN__
-        /* Emscripten's nanosleep spins; a futex wait blocks the thread */
-        static uint32_t never;
-        emscripten_futex_wait(&never, 0, lead / 1e6);
-#else
-        struct timespec ts = { lead / 1000000000, lead % 1000000000 };
-        while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
-        }
-#endif
-        if (locked) {
-            bql_lock();
-        }
+    if (lead > VCLOCK_BUSY_LEAD_NS && !vclock_is_free_run()) {
+        vclock_sleep_ns(lead);
     }
     timer_mod(vclock_timer, v + VCLOCK_PERIOD_NS);
 }
@@ -1729,6 +1755,7 @@ static void vclock_init(void)
         vclock_prev_virt = vclock_virt0 = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         vclock_prev_host = vclock_host0 = host_raw_ns();
         vclock_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, vclock_update, NULL);
+        arm_kiln_idle_pace = vclock_pace;
         vclock_update(NULL);
         return;
     }
@@ -1748,6 +1775,7 @@ static void vclock_init(void)
     vclock_prev_virt = vclock_virt0 = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     vclock_prev_host = vclock_host0 = host_raw_ns();
     vclock_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, vclock_update, NULL);
+    arm_kiln_idle_pace = vclock_pace;
     vclock_update(NULL);
 }
 

@@ -156,7 +156,10 @@ interrupt pending, nothing can happen before the next timer event, so the
 clock goes straight there, as through a wfi (`KILN_IDLE_WFI=0` turns it
 off). The firmware can't tell: its clock (DWT) is the emulated clock.
 Since emulated time then moves in jumps, the machine holds it to wall time
-within 20 us (`VCLOCK_MAX_LEAD_NS`) for a host on wall time. With
+for a host on wall time: the idle helper calls the machine
+(`arm_kiln_idle_pace`) before each jump, without QEMU's big lock, and it
+sleeps until wall time gets there (sleeping in a timer callback without
+the lock deadlocked QEMU's shutdown, so SIGINT hung). With
 `KILN_FREE_RUN=1` it runs as fast as it can instead, for a host on the
 emulated clock. Stage B's image, native: 1x real time on about a fifth of
 one core, or about 25x real time free-running.
