@@ -10,7 +10,7 @@ would have after the longjmp.
 
 --- a/target/arm/tcg/translate.c
 +++ b/target/arm/tcg/translate.c
-@@ -832,7 +832,12 @@
+@@ -833,7 +833,12 @@
       * this instruction (compare SWI, HVC, SMC handling).
       */
      gen_ss_advance(s);

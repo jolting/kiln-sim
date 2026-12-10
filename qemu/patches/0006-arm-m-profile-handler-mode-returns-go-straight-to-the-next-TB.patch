@@ -5,20 +5,24 @@ Subject: [PATCH] target/arm: M-profile handler-mode returns go straight to
 A BX/POP/LDR to PC in Handler mode may be an exception return, so the
 translator checks the value at the end of the TB. When it isn't magic it
 ended the TB with exit_tb(NULL, 0), back to the main loop, on every
-plain function return made in an interrupt handler. End it as DISAS_JMP
-does instead: look up the next TB and go to it.
+plain function return made in an interrupt handler. End it as
+arm_tr_tb_stop() ends DISAS_JUMP instead (gen_goto_ptr()): look up the
+next TB and go to it. tcg_gen_lookup_and_goto_ptr() still exits to the
+main loop when CF_NO_GOTO_PTR is set (-d nochain, gdbstub single-step),
+and single-stepping keeps its own path here.
 
 --- a/target/arm/tcg/translate.c
 +++ b/target/arm/tcg/translate.c
-@@ -809,11 +809,15 @@
+@@ -809,11 +809,16 @@
  
      /* Is the new PC value in the magic range indicating exception return? */
      tcg_gen_brcondi_i32(TCG_COND_GEU, cpu_R[15], min_magic, excret_label.label);
 -    /* No: end the TB as we would for a DISAS_JMP */
 +    /*
-+     * No: end the TB as we would for a DISAS_JMP, going straight on to the
-+     * next TB if there is one (a plain return from a function called in
-+     * Handler mode is the common case here)
++     * No: end the TB as arm_tr_tb_stop() does for DISAS_JUMP
++     * (gen_goto_ptr()), going straight on to the next TB if there is one
++     * (a plain return from a function called in Handler mode is the
++     * common case here)
 +     */
      if (s->ss_active) {
          gen_singlestep_exception(s);
