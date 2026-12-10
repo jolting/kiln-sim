@@ -120,17 +120,36 @@ function updateEmuReadout(e: EmulatedPrinter): void {
     <div><span>Printer time</span><b>${e.time.toFixed(1)} s</b><small>${speed === 1 ? 'real time' : 'as fast as it goes'}</small></div>`;
 }
 
-// Drop G-code anywhere on the page
-window.addEventListener('dragover', (e) => {
-  e.preventDefault();
+// Drop G-code anywhere on the page. dragleave also fires when the pointer
+// crosses into a child element: count enters and leaves, so the highlight
+// stays on while a file is anywhere over the page
+let dragDepth = 0;
+const isFileDrag = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+window.addEventListener('dragenter', (e) => {
+  if (!isFileDrag(e)) return;
+  dragDepth++;
   document.body.classList.add('dropping');
 });
-window.addEventListener('dragleave', () => document.body.classList.remove('dropping'));
-window.addEventListener('drop', async (e) => {
+window.addEventListener('dragover', (e) => {
+  if (!isFileDrag(e)) return;
   e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('dragleave', (e) => {
+  if (!isFileDrag(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) document.body.classList.remove('dropping');
+});
+window.addEventListener('drop', async (e) => {
+  if (!isFileDrag(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
   document.body.classList.remove('dropping');
-  for (const f of Array.from(e.dataTransfer?.files || [])) await panel.upload(f);
-  panel.show('print');
+  const files = Array.from(e.dataTransfer?.files || []);
+  const gcode = files.filter((f) => /\.(gcode|gco|g)$/i.test(f.name));
+  if (gcode.length < files.length) panel.notify('Only G-code files (.gcode, .gco, .g) can be added');
+  for (const f of gcode) await panel.upload(f);
+  if (gcode.length) panel.show('print');
 });
 
 // Sizes: the canvas fills its box; the screen scales to its column
@@ -188,6 +207,6 @@ if (emulated && emu && klippy) {
   }).then((s) => {
     session = s;
     klippy.time = s.time;
-    klippy.connect(s.gcode);
+    klippy.connect(s.gcode, s.addFile);
   }, (e) => { emuStage = `could not start: ${e}`; });
 }

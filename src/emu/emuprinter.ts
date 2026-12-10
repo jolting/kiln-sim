@@ -83,16 +83,38 @@ export class EmulatedPrinter {
   }
 }
 
+// The emulated printer has the main board only: no extruder board, so no
+// E axis. Moves keep their path, their E words go; heater and fan commands
+// are no-ops in the config (py/config/c5-stage-b.cfg)
+export function withoutExtrusion(text: string): { text: string; removed: number } {
+  let removed = 0;
+  const out = text.split('\n').map((line) => {
+    const cut = line.indexOf(';');
+    const code = cut < 0 ? line : line.slice(0, cut);
+    if (!/^\s*G[0-3](\s|$)/i.test(code) || !/\bE[-+.\d]/i.test(code)) return line;
+    removed++;
+    const kept = code.replace(/\s*\bE[-+]?[\d.]+/gi, '');
+    return /^\s*G[0-3]\s*$/i.test(kept) ? (cut < 0 ? '' : line.slice(cut)) : kept + (cut < 0 ? '' : line.slice(cut));
+  });
+  return { text: out.join('\n'), removed };
+}
+
 export class KlippyTransport implements Transport {
   private subs = new Set<(s: Status) => void>();
   private consoleSubs = new Set<(l: ConsoleLine) => void>();
   private last: Status = {};
   private send: (gcode: string) => void = () => {};
+  // files added before klippy runs wait here
+  private early: [string, string][] = [];
+  private store: (name: string, text: string) => void = (n, t) => { this.early.push([n, t]); };
+  private files: FileInfo[] = [];
   time = () => 0;
 
   /** Where G-code goes (klippy's terminal), once klippy runs */
-  connect(send: (gcode: string) => void): void {
+  connect(send: (gcode: string) => void, store: (name: string, text: string) => void): void {
     this.send = send;
+    this.store = store;
+    for (const [n, t] of this.early.splice(0)) store(n, t);
   }
 
   /** A status from klippy: all the objects it publishes */
@@ -136,7 +158,21 @@ export class KlippyTransport implements Transport {
       case 'printer.print.cancel':
         return gcode('CANCEL_PRINT');
       case 'server.files.list':
-        return [] as FileInfo[];
+        return this.files;
+      case 'server.files.upload': {
+        // A file name klippy's SDCARD_PRINT_FILE takes as it is
+        const name = String(params.filename ?? 'upload.gcode').replace(/[^\w.-]+/g, '_');
+        const { text, removed } = withoutExtrusion(String(params.text ?? ''));
+        this.store(name, text);
+        this.files = this.files.filter((f) => f.path !== name)
+          .concat({ path: name, size: text.length, modified: Date.now() / 1000 });
+        return removed
+          ? `Added ${name}: no extruder board on the emulated printer, ${removed} extrusions taken out`
+          : `Added ${name}`;
+      }
+      case 'printer.print.start':
+        // home first (the files a slicer writes for another printer may not)
+        return gcode(`G28\nSDCARD_PRINT_FILE FILENAME="${String(params.filename)}"`);
       default:
         throw new Error(`${method}: not available on the emulated printer yet`);
     }

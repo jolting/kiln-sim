@@ -80,6 +80,17 @@ sys.modules['serial'] = types.SimpleNamespace(
 import util, reactor, serialhdl, klippy
 util.clear_hupcl = lambda fd: None
 
+# klippy's executor (virtual_sdcard's file reads) without its thread: its
+# submit() runs the call inline when it isn't waiting for work
+import extras.aio_executor as aio_executor
+class InlineExecutor(aio_executor.Executor):
+    def __init__(self, reactor, thread_name=""):
+        self.reactor = reactor
+        self._wait_for_work = False
+    def join(self):
+        pass
+aio_executor.Executor = InlineExecutor
+
 
 ######################################################################
 # The reactor: sleeping is letting the board run

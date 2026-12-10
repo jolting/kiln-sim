@@ -24,6 +24,7 @@ export interface SessionOptions {
 export interface Session {
   board: KilnBoard;
   gcode(line: string): void;
+  addFile(name: string, text: string): void;  // into klippy's virtual_sdcard
   time(): number;              // the printer's time (s)
   setRealTime(on: boolean): void;
 }
@@ -56,6 +57,7 @@ export async function startSession(o: SessionOptions): Promise<Session> {
   return {
     board,
     gcode: (line) => send({ kind: 'gcode', line }),
+    addFile: (name, text) => send({ kind: 'file', name, text }),
     time: () => board.parkTime() / 1e9,
     setRealTime: (on) => send({ kind: 'realTime', on }),
   };

@@ -122,6 +122,7 @@ describe('printer', () => {
     expect(p.printState).toBe('printing');
     expect(waited).toBe(true);
     run(p, 900, 0.1);
+    if (p.printState !== 'complete') console.log(p.time, p.printState, JSON.stringify(p.console.slice(-6)));
     expect(p.printState).toBe('complete');
     expect(p.deposits.length).toBeGreaterThan(20);
     expect(p.filamentUsed).toBeGreaterThan(10);
@@ -140,5 +141,21 @@ describe('printer', () => {
     p.runScript('FIRMWARE_RESTART');
     run(p, 0.2);
     expect(p.state).toBe('ready');
+  });
+});
+
+describe('arcs', () => {
+  it('runs a G3 half circle as short moves ending at its end point', () => {
+    const p = new SimPrinter(PROFILES[0]);
+    p.addFile('arc.gcode', 'G90\nG1 X100 Y100 F6000\nG3 X120 Y100 I10 J0 E1\n');
+    run(p, 0.2);
+    p.startPrint('arc.gcode'); // homes first (Z at 5 mm/s: up to a minute)
+    for (let i = 0; i < 1200 && p.printState === 'printing'; i++) p.tick(0.1);
+    expect(p.printState).toBe('complete');
+    const pos = p.livePosition();
+    expect(pos[0]).toBeCloseTo(120, 3);
+    expect(pos[1]).toBeCloseTo(100, 3);
+    // the half circle went through y = 90 (counter-clockwise from x = 100)
+    expect(Math.min(...p.deposits.map((d) => d.from[1]))).toBeLessThan(91);
   });
 });

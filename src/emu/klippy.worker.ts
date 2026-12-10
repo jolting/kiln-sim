@@ -12,6 +12,7 @@ import { setupKlippyHost } from './klippyhost.js';
 export type ToWorker =
   | { kind: 'start'; memory: WebAssembly.Memory; base: number; config: string; realTime: boolean; origin: string }
   | { kind: 'gcode'; line: string }
+  | { kind: 'file'; name: string; text: string }
   | { kind: 'realTime'; on: boolean };
 
 export type FromWorker =
@@ -27,6 +28,14 @@ const pending: string[] = [];
 let realTime = true;
 let base = { wall: 0, emu: 0 };
 let board: KilnBoard | null = null;
+// G-code files for klippy's virtual_sdcard (py/config: path /gcodes)
+let pyFS: { mkdirTree(p: string): void; writeFile(p: string, d: string): void } | null = null;
+const pendingFiles: { name: string; text: string }[] = [];
+function writeFile(name: string, text: string) {
+  if (!pyFS) return pendingFiles.push({ name, text });
+  pyFS.mkdirTree('/gcodes');
+  pyFS.writeFile('/gcodes/' + name, text);
+}
 
 async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   board = new KilnBoard(m.memory, m.base);
@@ -37,6 +46,9 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   const log = (text: string) => post({ kind: 'log', text });
   const py = await loadPyodide({ indexURL: pyodideUrl, stdout: log, stderr: log });
   await py.loadPackage(['cffi', 'jinja2']);
+  pyFS = py.FS;
+  py.FS.mkdirTree('/gcodes');
+  for (const f of pendingFiles.splice(0)) writeFile(f.name, f.text);
   py.unpackArchive(await (await fetch(new URL('/klippy/klippy.zip', m.origin))).arrayBuffer(), 'zip', { extractDir: '/' });
   const b = board;
   base = { wall: performance.now(), emu: b.parkTime() / 1e9 };
@@ -63,6 +75,8 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   else if (m.kind === 'gcode') {
     if (host) host.gcode(m.line);
     else pending.push(m.line);
+  } else if (m.kind === 'file') {
+    writeFile(m.name, m.text);
   } else if (m.kind === 'realTime') {
     realTime = m.on;
     if (board) base = { wall: performance.now(), emu: board.parkTime() / 1e9 };

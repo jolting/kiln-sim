@@ -107,7 +107,10 @@ export class SimPrinter {
     if (this.state !== 'ready') throw new Error('Printer not ready');
     if (this.printState === 'printing' || this.printState === 'paused')
       throw new Error('Print already in progress');
-    this.job = { name, lines: text.split('\n'), index: 0, bytes: text.length, pos: 0 };
+    const lines = text.split('\n');
+    // home first, as the screen says: a file may leave it to the printer
+    if (!['x', 'y', 'z'].every((a) => this.homed.has(a as 'x'))) lines.unshift('G28');
+    this.job = { name, lines, index: 0, bytes: text.length, pos: 0 };
     this.printState = 'printing';
     this.printMessage = '';
     this.printDuration = 0;
@@ -306,6 +309,13 @@ export class SimPrinter {
       case 'G0':
       case 'G1':
         return this.cmdMove(p);
+      case 'G2':
+      case 'G3':
+        return this.cmdArc(p, c.cmd === 'G2');
+      case 'G17': // arcs in the XY plane (the only one here)
+      case 'G21': // millimetres (the only unit here)
+      case 'SET_PRESSURE_ADVANCE': // no effect on the simulated path
+        return;
       case 'G4': {
         const ms = p.P !== undefined ? num(p, 'P') : num(p, 'S', 0) * 1000;
         this.planner.delayUntil(Math.max(this.planner.committedUntil, this.time) + ms / 1000);
@@ -401,6 +411,8 @@ export class SimPrinter {
         if (p.ACCEL !== undefined) l.maxAccel = num(p, 'ACCEL');
         if (p.SQUARE_CORNER_VELOCITY !== undefined) l.squareCornerVelocity = num(p, 'SQUARE_CORNER_VELOCITY');
         this.setLimits(l);
+        // Klipper reports the limits only when asked (no parameters)
+        if (Object.keys(p).length) return;
         const L = this.planner.limits;
         this.log(
           'response',
@@ -482,7 +494,7 @@ export class SimPrinter {
         return;
       }
       case 'HELP':
-        this.log('response', 'Simulated: G0 G1 G4 G28 G90 G91 G92 M82 M83 M84 M104 M106 M107 M109 M112 M117 M140 M190 M204 M220 M221 M400 SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_VELOCITY_LIMIT TURN_OFF_HEATERS PRINT_START PRINT_END PAUSE RESUME CANCEL_PRINT FIRMWARE_RESTART GET_POSITION STATUS');
+        this.log('response', 'Simulated: G0 G1 G2 G3 G4 G17 G21 G28 G90 G91 G92 M82 M83 M84 M104 M106 M107 M109 M112 M117 M140 M190 M204 M220 M221 M400 SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_VELOCITY_LIMIT TURN_OFF_HEATERS SET_PRESSURE_ADVANCE PRINT_START PRINT_END PAUSE RESUME CANCEL_PRINT FIRMWARE_RESTART GET_POSITION STATUS');
         return;
       default:
         if (/^T\d+$/.test(c.cmd)) return; // tool change: one tool in the simulation
@@ -495,8 +507,9 @@ export class SimPrinter {
     this.scriptQueue.unshift(...lines);
   }
 
+  // As Klipper: moves already queued keep the limits they were made with
+  // (Move copies them), so no flush; slicers change them thousands of times
   private setLimits(l: Partial<Limits>): void {
-    this.planner.flushAll();
     Object.assign(this.planner.limits, l);
   }
 
@@ -521,6 +534,45 @@ export class SimPrinter {
     const c = this.commanded;
     const o = this.offset;
     return [c[0] + o[0], c[1] + o[1], c[2] + o[2], c[3] + o[3]];
+  }
+
+  // G2 (clockwise) / G3: an arc in the XY plane around the start + (I, J),
+  // as 1 mm moves (Klipper's gcode_arcs), Z and E spread along it
+  private cmdArc(p: Record<string, string>, clockwise: boolean): void {
+    if (p.I === undefined && p.J === undefined) throw new Error('G2/G3 needs I and J (R is not supported)');
+    const g = this.gcodePosition();
+    const end = [0, 1, 2].map((i) => {
+      const k = 'XYZ'[i];
+      if (p[k] === undefined) return g[i];
+      return this.absolute ? num(p, k) : g[i] + num(p, k);
+    });
+    const cx = g[0] + num(p, 'I', 0), cy = g[1] + num(p, 'J', 0);
+    const r = Math.hypot(g[0] - cx, g[1] - cy);
+    const a0 = Math.atan2(g[1] - cy, g[0] - cx);
+    let sweep = Math.atan2(end[1] - cy, end[0] - cx) - a0;
+    if (clockwise) { while (sweep >= -1e-9) sweep -= 2 * Math.PI; }
+    else { while (sweep <= 1e-9) sweep += 2 * Math.PI; }
+    const n = Math.max(1, Math.floor(Math.hypot(Math.abs(sweep) * r, end[2] - g[2]) / 1.0));
+    const eRaw = p.E === undefined ? 0
+      : this.absoluteE ? num(p, 'E') - g[3] / this.extrudeFactor : num(p, 'E');
+    const saved = [this.absolute, this.absoluteE];
+    this.absolute = true;
+    this.absoluteE = false;
+    try {
+      for (let k = 1; k <= n; k++) {
+        const a = a0 + (sweep * k) / n;
+        const seg: Record<string, string> = {
+          X: String(k === n ? end[0] : cx + r * Math.cos(a)),
+          Y: String(k === n ? end[1] : cy + r * Math.sin(a)),
+          Z: String(g[2] + ((end[2] - g[2]) * k) / n),
+        };
+        if (p.E !== undefined) seg.E = String(eRaw / n);
+        if (k === 1 && p.F !== undefined) seg.F = p.F;
+        this.cmdMove(seg);
+      }
+    } finally {
+      [this.absolute, this.absoluteE] = saved;
+    }
   }
 
   private cmdMove(p: Record<string, string>): void {

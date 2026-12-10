@@ -217,10 +217,21 @@ export class Panel {
   }
 
   async upload(f: File): Promise<void> {
-    const text = await f.text();
-    await this.t.call('server.files.upload', { filename: f.name, text });
-    this.toast(`Added ${f.name}`);
+    try {
+      const text = await f.text();
+      const r = await this.t.call('server.files.upload', { filename: f.name, text });
+      // a transport may say more than "ok" (what it changed in the file)
+      this.toast(typeof r === 'string' && r !== 'ok' ? r : `Added ${f.name}`);
+    } catch (e) {
+      this.toast(`Couldn't add ${f.name}: ${(e as Error).message}`);
+      return;
+    }
     this.refreshFiles();
+  }
+
+  /** A short message on the screen */
+  notify(text: string): void {
+    this.toast(text);
   }
 
   private async refreshFiles(): Promise<void> {
