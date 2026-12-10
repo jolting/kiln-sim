@@ -526,17 +526,23 @@ static void analog_set(int port, int pin, uint32_t level)
 }
 
 /*
- * A hotend: a heater (about 40 W at 24 V) on a block whose heat capacity
- * and loss to the air give real-looking heating (about 1 min to 200 C)
+ * A hotend: the heater in a block (C1) that loses heat to the air (L) and
+ * warms the thermistor (C2) through G. Fitted to Kiln OS's PID values for
+ * the real hotend (pid_Kp 24.142, Ki 4.299, Kd 33.895, from Klipper's
+ * PID_CALIBRATE relay test: oscillation period 2 Kp/Ki = 11.2 s, ultimate
+ * gain Kp/0.6): this model gives 11.3 s and a similar amplitude, and about
+ * 110 s from 25 to 200 C. Kiln's PID then peaks about 12 C over its target.
  */
 #define HOTENDS 4
-#define HOTEND_POWER_W 40.0
-#define HOTEND_HEAT_J_PER_K 12.0
-#define HOTEND_LOSS_W_PER_K 0.12
+#define HOTEND_POWER_W 76.8
+#define HOTEND_BLOCK_J_PER_K 29.36
+#define HOTEND_SENSOR_J_PER_K 7.56
+#define HOTEND_COUPLING_W_PER_K 0.513
+#define HOTEND_LOSS_W_PER_K 0.113
 #define AMBIENT_C 25.0
 typedef struct {
     int heater_port, heater_pin, sensor_port, sensor_pin;
-    double temp;
+    double block, temp;   /* the block's and the thermistor's temperatures */
     int64_t t_last;
 } Hotend;
 /* PC6-PC9 heaters; PC0, PA4, PA5, PA7 thermistors (Kiln OS creator5.cfg) */
@@ -561,10 +567,16 @@ static void hotend_advance(Hotend *h, int64_t now)
     }
     double dt = (now - h->t_last) * 1e-9;
     double p = hotend_heating(h) ? HOTEND_POWER_W : 0.0;
-    /* exact for constant power: T -> Tinf with tau = C / k */
-    double tinf = AMBIENT_C + p / HOTEND_LOSS_W_PER_K;
-    double tau = HOTEND_HEAT_J_PER_K / HOTEND_LOSS_W_PER_K;
-    h->temp = tinf + (h->temp - tinf) * exp(-dt / tau);
+    /* the two nodes in steps of at most 50 ms (the fastest time constant,
+     * C2/G, is about 15 s) */
+    int n = MAX(1, (int)ceil(dt / 0.05));
+    double h1 = dt / n;
+    for (int i = 0; i < n; i++) {
+        double flow = HOTEND_COUPLING_W_PER_K * (h->block - h->temp);
+        h->block += h1 * (p - flow - HOTEND_LOSS_W_PER_K * (h->block - AMBIENT_C))
+                    / HOTEND_BLOCK_J_PER_K;
+        h->temp += h1 * flow / HOTEND_SENSOR_J_PER_K;
+    }
     h->t_last = now;
 }
 
@@ -796,7 +808,7 @@ static void kiln_n32_init(MachineState *machine, int which)
     memory_region_add_subregion_overlap(&armv7m.container, DWT_BASE, &dwt_mr, 0);
 
     for (int i = 0; i < HOTENDS; i++) {
-        hotends[i].temp = AMBIENT_C;
+        hotends[i].temp = hotends[i].block = AMBIENT_C;
     }
     if (board == BOARD_HEATER) {
         thermal_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, thermal_report, NULL);
