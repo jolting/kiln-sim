@@ -496,11 +496,11 @@ export class Creator5Model {
     return new THREE.Mesh(geom, this.tubeM);
   }
 
-  // Four spools on pegs on the right side, two by two
+  // Four spools on pegs on the left side (the main board's side), two by two
   private buildSpools(): void {
     const { M } = this;
     const b = new Batch();
-    const wall = this.X1 + 22;
+    const wall = this.X0 - 22;
     const ys = [this.Yf + 105, this.Yb - 105];
     const hs = [this.LOW + 35, this.BASE + 140];
     const flange = mat(0x1a1c20, { roughness: 0.6 });
@@ -509,8 +509,8 @@ export class Creator5Model {
     for (const h of hs) {
       for (const Y of ys) {
         const fil = mat(SPOOLS[k++], { roughness: 0.7, metalness: 0 });
-        const cx = wall + 48;
-        b.place(rot(new THREE.CylinderGeometry(9, 9, 100, 12)), M.bodyDark, wall + 50, h, -Y);
+        const cx = wall - 48;
+        b.place(rot(new THREE.CylinderGeometry(9, 9, 100, 12)), M.bodyDark, wall - 50, h, -Y);
         b.place(rot(new THREE.CylinderGeometry(98, 98, 4, 36)), flange, cx - 32, h, -Y);
         b.place(rot(new THREE.CylinderGeometry(98, 98, 4, 36)), flange, cx + 32, h, -Y);
         b.place(rot(new THREE.CylinderGeometry(86, 86, 60, 36)), fil, cx, h, -Y);

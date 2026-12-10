@@ -244,7 +244,7 @@ export class PrinterScene {
     this.head.add(fan);
   }
 
-  // From the front left, a little above, far enough out that the whole
+  // From the front right (the spools are on the left), a little above, far enough out that the whole
   // printer (its bounding sphere) fits the view
   private frameCamera(): void {
     this.root.updateMatrixWorld(true);
@@ -252,7 +252,7 @@ export class PrinterScene {
     const vfov = THREE.MathUtils.degToRad(this.camera.fov);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
     const dist = (sphere.radius / Math.sin(Math.min(vfov, hfov) / 2)) * 0.9;
-    const dir = new THREE.Vector3(-0.5, 0.45, 1).normalize();
+    const dir = new THREE.Vector3(0.5, 0.45, 1).normalize();
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(dir, dist);
     this.camera.far = Math.max(5000, dist * 4);
