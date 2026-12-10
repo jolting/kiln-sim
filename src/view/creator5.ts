@@ -496,27 +496,30 @@ export class Creator5Model {
     return new THREE.Mesh(geom, this.tubeM);
   }
 
-  // Four spools on pegs on the left side (the main board's side), two by two
+  // Four spools on the back panel, two by two, on pegs pointing straight
+  // back; each pair hangs past its side of the body (600 mm wide with
+  // spools, Flashforge's rear view). Seen from the front: orange over
+  // purple on the right, green over gray on the left
   private buildSpools(): void {
     const { M } = this;
     const b = new Batch();
-    const wall = this.X0 - 22;
-    const ys = [this.Yf + 105, this.Yb - 105];
-    const hs = [this.LOW + 35, this.BASE + 140];
+    const t = 22; // the corner posts (buildShell)
+    const back = this.Yb + 4; // the back panel's outside (OYb)
+    const height = this.LOW - 10;
+    const hs = [10 + Math.max(110, 0.26 * height), 10 + 0.74 * height];
+    const xs = [this.X1 + t - 10, this.X0 - t + 10]; // right, left
+    const colors = [[SPOOLS[2], SPOOLS[0]], [SPOOLS[3], SPOOLS[1]]]; // [x][h]
     const flange = mat(0x1a1c20, { roughness: 0.6 });
-    const rot = (g: THREE.BufferGeometry) => g.rotateZ(Math.PI / 2);
-    let k = 0;
-    for (const h of hs) {
-      for (const Y of ys) {
-        const fil = mat(SPOOLS[k++], { roughness: 0.7, metalness: 0 });
-        const cx = wall - 48;
-        b.place(rot(new THREE.CylinderGeometry(9, 9, 100, 12)), M.bodyDark, wall - 50, h, -Y);
-        b.place(rot(new THREE.CylinderGeometry(98, 98, 4, 36)), flange, cx - 32, h, -Y);
-        b.place(rot(new THREE.CylinderGeometry(98, 98, 4, 36)), flange, cx + 32, h, -Y);
-        b.place(rot(new THREE.CylinderGeometry(86, 86, 60, 36)), fil, cx, h, -Y);
-        b.place(rot(new THREE.CylinderGeometry(30, 30, 66, 20)), M.silver, cx, h, -Y);
-      }
-    }
+    const rot = (g: THREE.BufferGeometry) => g.rotateX(Math.PI / 2);
+    xs.forEach((x, i) => hs.forEach((h, j) => {
+      const fil = mat(colors[i][j], { roughness: 0.7, metalness: 0 });
+      const cy = back + 52;
+      b.place(rot(new THREE.CylinderGeometry(9, 9, 100, 12)), M.bodyDark, x, h, -(back + 50));
+      b.place(rot(new THREE.CylinderGeometry(98, 98, 4, 36)), flange, x, h, -(cy - 32));
+      b.place(rot(new THREE.CylinderGeometry(98, 98, 4, 36)), flange, x, h, -(cy + 32));
+      b.place(rot(new THREE.CylinderGeometry(86, 86, 60, 36)), fil, x, h, -cy);
+      b.place(rot(new THREE.CylinderGeometry(30, 30, 66, 20)), M.silver, x, h, -cy);
+    }));
     b.into(this.root);
   }
 
