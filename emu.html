@@ -9,14 +9,20 @@
   <body>
     <header class="emu-top">
       <h1>Creator 5 Pro mainboard, emulated</h1>
-      <p>The flashed firmware image running on QEMU's <code>kiln-c5-mainboard</code> machine, compiled to WebAssembly.</p>
+      <p>The flashed firmware image on QEMU's <code>kiln-c5-mainboard</code> machine, compiled to WebAssembly, optionally with klippy in the page running on the board's clock.</p>
     </header>
     <main class="emu">
       <section class="controls">
         <label>Image
           <select id="image">
-            <option value="/fw/mainboard-stageb.bin">Stage B (motor control)</option>
             <option value="/fw/mainboard.bin">Stage A</option>
+            <option value="/fw/mainboard-stageb.bin">Stage B (motor control)</option>
+          </select>
+        </label>
+        <label>Host
+          <select id="mode">
+            <option value="klippy">Klippy in lockstep</option>
+            <option value="board">Board only</option>
           </select>
         </label>
         <button id="boot" type="button">Boot</button>
@@ -29,13 +35,23 @@
         <div><span class="k">Speed</span><span id="speed" class="v">–</span></div>
         <div><span class="k">Events</span><span id="events" class="v">–</span></div>
       </section>
+      <section id="console-box" aria-label="Klippy" hidden>
+        <h2>Klippy</h2>
+        <pre id="klippy" class="log"></pre>
+        <p id="kstats" class="kstats"></p>
+        <form id="gcode-form" class="gcode">
+          <label for="gcode" class="sr">G-code</label>
+          <input id="gcode" autocomplete="off" spellcheck="false" placeholder="G-code, e.g. SET_PIN PIN=chamber_light VALUE=1" />
+          <button type="submit">Send</button>
+        </form>
+      </section>
+      <section aria-label="Pins">
+        <h2>Pin and timer events</h2>
+        <pre id="log" class="log"></pre>
+      </section>
       <section aria-label="USART0">
         <h2>USART0 bytes from the board</h2>
         <pre id="tx" class="tx"></pre>
-      </section>
-      <section aria-label="Event log">
-        <h2>Latest events</h2>
-        <pre id="log" class="log"></pre>
       </section>
     </main>
     <script type="module" src="/src/emu/main.ts"></script>

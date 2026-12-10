@@ -183,12 +183,37 @@ stage B at 1.00x real time, or about 9x with "Run as fast as possible"
 (the bridge's `KB_FREE_RUN` flag). `qemu/wasm/run_node.mjs` runs it under
 Node.
 
+### Klippy in the page, in lockstep
+
+`/emu.html` with "Klippy in lockstep" runs the whole printer on the
+board's clock: klippy itself (Kiln's tree, unmodified) under Pyodide,
+with the emulated board. The machine's lockstep mode (`KB_LOCKSTEP`)
+parks the board at an idle point once it reaches the host's limit, or
+50 us after it sends bytes (the serial line's latency), and holds the
+clock there; klippy's clock is the board's, so klippy does its work while
+nothing moves, then lets the board run to its next timer
+(`py/kiln_lockstep.py`: a reactor whose "sleep" is that run, klippy's
+serialqueue without its thread, a pyserial stand-in). Klippy's C helper is
+built for Pyodide (`py/build_chelper.sh`, Emscripten 5.0.3 like Pyodide
+314; `py/chelper_wasm.c` adds a one-pass serialqueue step and the settable
+clock). The page wires them up (`src/emu/kilnboard.js`: the bridge;
+`src/emu/klippyhost.js`: `/dev/kiln`, the board's UART, and
+`/dev/kiln-gcode`, klippy's G-code terminal, as Pyodide devices).
+`py/stage.sh` puts Pyodide, klippy's tree and chelper in `public/`.
+
+Stage A: klippy configures the board ("Configured MCU", 600.000 MHz, a
+round trip of zero: the board stands still while klippy works), and
+`SET_PIN PIN=chamber_light VALUE=1` typed in the page drives PB5 high on
+the emulated chip. Real time, or about 12x with "Run as fast as possible"
+(in lockstep the pace is klippy's: it waits before letting the board run
+on). `spike/lockstep_klippy.mjs` runs the same under Node.
+
 ## Next
 
-- Klippy itself under Pyodide, talking to this firmware in the page, in
-  lockstep with the emulated clock (its reactor sleeps in emulated time,
-  the machine waits while klippy works): deterministic, and as fast as
-  the host allows.
+- Stage B in lockstep: the motors under klippy's moves, shown in the 3D
+  view; the screen panel on klippy's objects.
+- G-code reaches klippy at its next wake (up to a second of emulated time
+  when idle): a page-side "attention" to park the board early.
 - A WebSocket transport, so the screen can drive a real printer.
 
 ## License

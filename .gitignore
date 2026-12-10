@@ -4,3 +4,5 @@ build/
 .vite/
 public/qemu/
 public/fw/
+public/pyodide/
+public/klippy/

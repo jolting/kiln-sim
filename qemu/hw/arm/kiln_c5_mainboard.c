@@ -107,6 +107,7 @@ typedef struct QEMU_PACKED {
 #define KB_RX_SIZE  (16 * 1024)
 #define KB_EV_COUNT 65536
 #define KB_FREE_RUN 1u   /* no real-time cap */
+#define KB_LOCKSTEP 2u   /* the host drives the clock */
 typedef struct {
     uint32_t magic;               /* 'KILN' */
     uint32_t version;
@@ -118,7 +119,17 @@ typedef struct {
     uint32_t rx_head, rx_tail;    /* page writes head, machine tail */
     uint32_t ev_head, ev_tail;    /* machine writes head, page tail */
     uint32_t ev_lost;
-    uint32_t flags;               /* page sets: KB_FREE_RUN */
+    uint32_t flags;               /* page sets: KB_FREE_RUN, KB_LOCKSTEP */
+    /*
+     * Lockstep (KB_LOCKSTEP): the host runs on this clock. The board
+     * parks at an idle point once it reaches run_until (or soon after it
+     * sends bytes), writes the time in park_virt_ns, bumps park_seq and
+     * waits for run_seq to change; the host writes run_until only while
+     * the board is parked, then bumps run_seq.
+     */
+    int64_t run_until_ns;
+    int64_t park_virt_ns;
+    uint32_t run_seq, park_seq;
     uint8_t tx[KB_TX_SIZE];
     uint8_t rx[KB_RX_SIZE];
     KilnRecord ev[KB_EV_COUNT];
@@ -354,6 +365,8 @@ static void usart_receive(void *opaque, const uint8_t *buf, int size)
     usart_update();
 }
 
+static void lockstep_tx(void);
+
 /* The page's bytes in (browser): one at a time, as the receiver takes them */
 static QEMUTimer *bridge_rx_timer;
 static void bridge_rx_poll(void *opaque)
@@ -423,6 +436,7 @@ static void usart_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
                 KB->tx[head % KB_TX_SIZE] = ch;
                 qatomic_store_release(&KB->tx_head, head + 1);
             }
+            lockstep_tx();
         } else {
             qemu_chr_fe_write_all(&usart_chr, &ch, 1);
         }
@@ -1680,6 +1694,70 @@ static void vclock_sleep_ns(int64_t ns)
 }
 
 /*
+ * Lockstep with a host on this clock (klippy in the page): the board runs
+ * to the host's limit, then parks until the host has worked and set a new
+ * one. The parking happens at an idle point (helper_kiln_idle, no lock
+ * held); a timer at the limit ends the icount slice there, so the idle
+ * jump never passes it. A byte sent pulls the limit in to
+ * LOCKSTEP_TX_LATENCY_NS later (the serial line's latency), so the host
+ * reads the board's messages promptly. vCPU thread only.
+ */
+#define LOCKSTEP_TX_LATENCY_NS 50000
+static QEMUTimer *lockstep_timer;
+static int64_t lockstep_attn_at = INT64_MAX;
+
+static bool lockstep_on(void)
+{
+    return KB && (qatomic_read(&KB->flags) & KB_LOCKSTEP);
+}
+
+static int64_t lockstep_limit(void)
+{
+    return MIN(qatomic_read(&KB->run_until_ns), lockstep_attn_at);
+}
+
+static void lockstep_arm(void)
+{
+    if (lockstep_timer) {
+        timer_mod(lockstep_timer, lockstep_limit());
+    }
+}
+
+static void lockstep_timer_cb(void *opaque)
+{
+    /* only ends the icount slice at the limit: the board parks at its
+     * next idle point */
+}
+
+static void lockstep_tx(void)
+{
+    if (!lockstep_on() || lockstep_attn_at != INT64_MAX) {
+        return;
+    }
+    lockstep_attn_at = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LOCKSTEP_TX_LATENCY_NS;
+    lockstep_arm();
+}
+
+static void lockstep_park(int64_t now)
+{
+    uint32_t seen = qatomic_read(&KB->run_seq);
+    KB->park_virt_ns = now;
+    qatomic_store_release(&KB->park_seq, KB->park_seq + 1);
+#ifdef __EMSCRIPTEN__
+    emscripten_futex_wake(&KB->park_seq, INT_MAX);
+#endif
+    while (qatomic_load_acquire(&KB->run_seq) == seen && lockstep_on()) {
+#ifdef __EMSCRIPTEN__
+        emscripten_futex_wait(&KB->run_seq, seen, 100);
+#else
+        g_usleep(50);
+#endif
+    }
+    lockstep_attn_at = INT64_MAX;
+    lockstep_arm();
+}
+
+/*
  * Never ahead of wall time: klippy runs on this clock but sleeps in real
  * time, so it may only ever wake early. The core skips idle time straight
  * to the next event (helper_kiln_idle), the jump that leads: it calls
@@ -1688,6 +1766,13 @@ static void vclock_sleep_ns(int64_t ns)
  */
 static void vclock_pace(int64_t until_ns)
 {
+    if (lockstep_on()) {
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        if (now >= lockstep_limit() || until_ns > lockstep_limit()) {
+            lockstep_park(now);
+        }
+        return;
+    }
     if (!vclock || vclock_is_free_run()) {
         return;
     }
@@ -1729,7 +1814,7 @@ static void vclock_update(void *opaque)
      * clock's disabling at shutdown, qemu_clock_enable)
      */
     int64_t lead = (v - vclock_virt0) - (h - vclock_host0);
-    if (lead > VCLOCK_BUSY_LEAD_NS && !vclock_is_free_run()) {
+    if (lead > VCLOCK_BUSY_LEAD_NS && !vclock_is_free_run() && !lockstep_on()) {
         vclock_sleep_ns(lead);
     }
     timer_mod(vclock_timer, v + VCLOCK_PERIOD_NS);
@@ -1856,6 +1941,8 @@ static void kiln_c5_mainboard_init(MachineState *machine)
 
     usart_irq = qdev_get_gpio_in(dev, USART0_IRQ);
     if (KB) {
+        lockstep_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, lockstep_timer_cb, NULL);
+        lockstep_arm();
         bridge_rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bridge_rx_poll, NULL);
         timer_mod(bridge_rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 20000);
     } else {

@@ -1,33 +1,18 @@
-export {};
-// The Creator 5 Pro mainboard firmware on QEMU (kiln-c5-mainboard) compiled
-// to wasm. QEMU runs on its own threads; this page reads the machine's
-// shared-memory bridge (see qemu/hw/arm/kiln_c5_mainboard.c, KilnBridge).
+// The Creator 5 Pro mainboard firmware on QEMU (kiln-c5-mainboard)
+// compiled to wasm, alone or with klippy (Pyodide) in lockstep on its
+// clock. See kilnboard.js (the board) and klippyhost.js (klippy's side).
+import { KilnBoard, FREE_RUN, LOCKSTEP } from './kilnboard.js';
+import { setupKlippyHost } from './klippyhost.js';
 
 const QEMU_JS = '/qemu/qemu-system-arm.js';
-
-// KilnBridge offsets
-const FLAGS = 68, FREE_RUN = 1;
-const CLK_SEQ = 8, CLK_VIRT = 16, TX_HEAD = 40, TX_TAIL = 44, EV_HEAD = 56, EV_TAIL = 60, EV_LOST = 64;
-const TX = 72, TX_SIZE = 64 * 1024, RX_SIZE = 16 * 1024;
-const EV = TX + TX_SIZE + RX_SIZE, EV_COUNT = 65536, REC = 16;
+const PYODIDE = '/pyodide/';
+const KLIPPY_ZIP = '/klippy/klippy.zip';
+const CONFIG: Record<string, string> = { '/fw/mainboard.bin': '/config/c5-stage-a.cfg' };
 
 const $ = (id: string) => document.getElementById(id)!;
 const status = (s: string) => { $('status').textContent = s; };
-
-type Bridge = { mem: WebAssembly.Memory; base: number };
-
-function readClock(b: Bridge): number {
-  const d = new DataView(b.mem.buffer, b.base);
-  for (;;) {
-    const s0 = Atomics.load(new Uint32Array(b.mem.buffer, b.base + CLK_SEQ, 1), 0);
-    if (s0 & 1) continue;
-    const v = Number(d.getBigInt64(CLK_VIRT, true));
-    const s1 = Atomics.load(new Uint32Array(b.mem.buffer, b.base + CLK_SEQ, 1), 0);
-    if (s0 === s1) return v / 1e9;
-  }
-}
-
 const PORTS = 'ABCDEFGHIJK';
+
 function describe(type: number, unit: number, index: number, value: number): string {
   switch (type) {
     case 1: return `P${PORTS[unit]}${index} = ${value}`;
@@ -40,81 +25,107 @@ function describe(type: number, unit: number, index: number, value: number): str
   }
 }
 
-async function boot(image: string) {
-  ($('boot') as HTMLButtonElement).disabled = true;
+function append(el: HTMLElement, lines: string[], keep = 300) {
+  if (!lines.length) return;
+  const all = (el.textContent ? el.textContent.split('\n') : []).concat(lines);
+  el.textContent = all.slice(-keep).join('\n');
+  el.scrollTop = el.scrollHeight;
+}
+
+async function boot(image: string, mode: string) {
+  for (const id of ['boot', 'image', 'mode']) ($(id) as HTMLInputElement).disabled = true;
   if (!crossOriginIsolated) {
     status('This page needs cross-origin isolation (COOP/COEP headers) for shared memory.');
     return;
   }
-  status('Loading the emulator (about 50 MB)…');
-  const fw = new Uint8Array(await (await fetch(image)).arrayBuffer());
-  let memory: WebAssembly.Memory | undefined;
-  const factory = (await import(/* @vite-ignore */ new URL(QEMU_JS, location.href).href)).default;
-  const t0 = performance.now();
-  const M = await factory({
-    arguments: ['-M', 'kiln-c5-mainboard', '-kernel', '/fw.bin', '-display', 'none',
-                '-icount', 'shift=0,sleep=off', '-d', 'guest_errors',
-                '-monitor', 'none', '-serial', 'null'],
-    locateFile: (p: string) => new URL(p, new URL(QEMU_JS, location.href)).href,
-    instantiateWasm(imports: any, done: (i: WebAssembly.Instance, m: WebAssembly.Module) => void) {
-      memory = imports.env?.memory ?? imports.a?.memory;
-      WebAssembly.instantiateStreaming(fetch(new URL('qemu-system-arm.wasm', new URL(QEMU_JS, location.href))), imports)
-        .then((r) => done(r.instance, r.module));
-      return {};
-    },
-    preRun: [(m: any) => m.FS.writeFile('/fw.bin', fw)],
-    print: (s: string) => console.log('[qemu]', s),
-    printErr: (s: string) => { if (s && !s.includes('unsupported syscall')) console.log('[qemu]', s); },
-  });
-  if (!memory) { status('Could not reach the emulator memory.'); return; }
-  const b: Bridge = { mem: memory, base: Number(M._kiln_bridge()) };
-  status('Running');
-  const flags = new Uint32Array(b.mem.buffer, b.base + FLAGS, 1);
-  const setFree = (on: boolean) => on ? Atomics.or(flags, 0, FREE_RUN) : Atomics.and(flags, 0, ~FREE_RUN);
+  const lockstep = mode === 'klippy';
   const free = $('freerun') as HTMLInputElement;
-  setFree(free.checked);
-  free.addEventListener('change', () => setFree(free.checked));
-  let lastVirt = readClock(b), lastWall = performance.now();
+  status('Loading the emulator…');
+  const firmware = new Uint8Array(await (await fetch(image)).arrayBuffer());
+  const qemuUrl = new URL(QEMU_JS, location.href);
+  const factory = (await import(/* @vite-ignore */ qemuUrl.href)).default;
+  const board: KilnBoard = await KilnBoard.boot({
+    factory, firmware,
+    flags: lockstep ? LOCKSTEP : free.checked ? FREE_RUN : 0,
+    instantiate: (imports: WebAssembly.Imports) =>
+      WebAssembly.instantiateStreaming(fetch(new URL('qemu-system-arm.wasm', qemuUrl)), imports),
+    log: (s: string) => console.log('[qemu]', s),
+  });
 
+  // The pace: real time unless "as fast as possible". Board only: the
+  // machine paces itself (FREE_RUN flag). Lockstep: klippy's host waits
+  // before letting the board run on, so the pair keeps to wall time.
+  const now = () => (lockstep ? board.parkTime() / 1e9 : board.clock());
+  let base = { wall: performance.now(), emu: 0 };
+  free.addEventListener('change', () => {
+    if (!lockstep) board.setFlag(FREE_RUN, free.checked);
+    base = { wall: performance.now(), emu: now() };
+  });
+  const pace = async (to: number) => {
+    if (free.checked) return;
+    const wait = base.wall + (to - base.emu) * 1000 - performance.now();
+    if (wait > 1) await new Promise((r) => setTimeout(r, Math.min(wait, 1000)));
+  };
+
+  const t0 = performance.now();
+  let lastVirt = 0, lastWall = t0, events = 0;
   const txText: string[] = [];
-  const log: string[] = [];
-  let events = 0;
   setInterval(() => {
-    const u32 = new Uint32Array(b.mem.buffer, b.base, 18);
-    const u8 = new Uint8Array(b.mem.buffer, b.base);
-    const d = new DataView(b.mem.buffer, b.base);
-    // USART0 bytes
-    let tail = u32[TX_TAIL / 4];
-    const head = Atomics.load(u32, TX_HEAD / 4);
-    for (; tail !== head; tail = (tail + 1) >>> 0)
-      txText.push(u8[TX + (tail % TX_SIZE)].toString(16).padStart(2, '0'));
-    Atomics.store(u32, TX_TAIL / 4, tail);
-    if (txText.length > 4096) txText.splice(0, txText.length - 4096);
-    // events
-    let et = u32[EV_TAIL / 4];
-    const eh = Atomics.load(u32, EV_HEAD / 4);
-    for (; et !== eh; et = (et + 1) >>> 0) {
-      const o = EV + (et % EV_COUNT) * REC;
-      const t = Number(d.getBigUint64(o, true)) / 1e9;
-      log.push(`${t.toFixed(6)}  ${describe(u8[o + 8], u8[o + 9], d.getUint16(o + 10, true), d.getUint32(o + 12, true))}`);
-      events++;
-    }
-    Atomics.store(u32, EV_TAIL / 4, et);
-    if (log.length > 200) log.splice(0, log.length - 200);
-
-    const virt = readClock(b), nowMs = performance.now(), wall = (nowMs - t0) / 1000;
+    const evs = board.readEvents();
+    events += evs.length;
+    append($('log'), evs.filter((e) => e[1] !== 5 && e[1] !== 6).map(
+      ([t, ty, u, i, v]) => `${t.toFixed(6)}  ${describe(ty, u, i, v)}`), 200);
+    const virt = now(), nowMs = performance.now();
     $('virt').textContent = `${virt.toFixed(3)} s`;
-    $('wall').textContent = `${wall.toFixed(1)} s`;
+    $('wall').textContent = `${((nowMs - t0) / 1000).toFixed(1)} s`;
     if (nowMs - lastWall >= 1000) {
       $('speed').textContent = `${((virt - lastVirt) / ((nowMs - lastWall) / 1000)).toPrecision(3)}× real time`;
       lastVirt = virt; lastWall = nowMs;
     }
-    $('events').textContent = `${events} (lost ${u32[EV_LOST / 4]})`;
-    if (Math.floor(nowMs / 500) !== Math.floor((nowMs - 100) / 500)) {
+    $('events').textContent = `${events} (lost ${board.eventsLost()})`;
+    if (!lockstep) {
+      for (const b of board.readTx()) txText.push(b.toString(16).padStart(2, '0'));
+      if (txText.length > 4096) txText.splice(0, txText.length - 4096);
       $('tx').textContent = txText.join(' ');
-      $('log').textContent = log.slice(-40).join('\n');
     }
   }, 100);
+
+  if (!lockstep) {
+    status('Running');
+    return;
+  }
+  $('tx').textContent = '(read by klippy)';
+  $('console-box').hidden = false;
+  status('Loading Python and klippy…');
+  const { loadPyodide } = await import(/* @vite-ignore */ new URL(PYODIDE + 'pyodide.mjs', location.href).href);
+  const klog: string[] = [];
+  // klippy's once-a-second Stats lines: only the latest, on its own line
+  const out = (s: string) => {
+    if (s.startsWith('Stats ')) $('kstats').textContent = s;
+    else klog.push(s);
+  };
+  setInterval(() => { append($('klippy'), klog.splice(0)); }, 200);
+  const py = await loadPyodide({ indexURL: PYODIDE, stdout: out, stderr: out });
+  await py.loadPackage(['cffi', 'jinja2']);
+  py.unpackArchive(await (await fetch(KLIPPY_ZIP)).arrayBuffer(), 'zip', { extractDir: '/' });
+  const host = await setupKlippyHost({
+    py, board, files: {}, pace,
+    onResponse: (s: string) => out(`> ${s}`),
+  });
+  $('gcode-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = $('gcode') as HTMLInputElement;
+    if (!inp.value.trim()) return;
+    out(`$ ${inp.value}`);
+    host.gcode(inp.value);
+    inp.value = '';
+  });
+  base = { wall: performance.now(), emu: now() };
+  status('Running: klippy in lockstep with the board');
+  host.run(CONFIG[image] ?? '/config/c5-stage-a.cfg').then(
+    (r: unknown) => status(`Klippy exited (${r})`),
+    (e: unknown) => { status('Klippy failed (see the log)'); out(String(e)); });
 }
 
-$('boot').addEventListener('click', () => boot(($('image') as HTMLSelectElement).value));
+$('boot').addEventListener('click', () =>
+  boot(($('image') as HTMLSelectElement).value, ($('mode') as HTMLSelectElement).value));

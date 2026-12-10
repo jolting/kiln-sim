@@ -40,3 +40,9 @@ body {
 .clock .v { font-variant-numeric: tabular-nums; font-size: 1.2rem; }
 pre { margin: 0; max-height: 280px; overflow: auto; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
 .check { display: inline-flex; gap: 6px; align-items: center; }
+.gcode { display: flex; gap: 8px; margin-top: 8px; }
+.gcode input { flex: 1; min-width: 0; font: 13px ui-monospace, monospace; padding: 4px 8px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+.gcode input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.gcode button { font: inherit; padding: 4px 12px; background: var(--accent); color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.kstats { margin: 6px 0 0; color: var(--muted); font: 11px/1.4 ui-monospace, monospace; word-break: break-all; }
