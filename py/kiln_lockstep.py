@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Klippy under Pyodide in lockstep with the emulated board
 #
 # The board (QEMU's kiln-c5-mainboard in wasm) runs on its own threads

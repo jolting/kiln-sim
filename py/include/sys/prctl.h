@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 // prctl() for klippy's chelper under Emscripten: thread names only, and
 // there are no threads (py/chelper_wasm.c)
 #ifndef KILN_SYS_PRCTL_H

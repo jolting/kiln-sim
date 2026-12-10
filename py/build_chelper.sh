@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Build klippy's C helper (chelper) as a Pyodide side module, for lockstep
 # klippy in the page: public/klippy/c_helper.so
 #

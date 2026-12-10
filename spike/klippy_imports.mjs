@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Spike: which of klippy's modules import under Pyodide (with the greenlet
 // stand-in), and what stops the rest
 import { loadPyodide } from 'pyodide';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Spike: the greenlet stand-in (py/greenlet.py) on JSPI, with Klipper's
 // reactor pattern: a main loop resuming workers that pause back to it.
 import { loadPyodide } from 'pyodide';

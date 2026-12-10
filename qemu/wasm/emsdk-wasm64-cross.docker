@@ -1,4 +1,5 @@
 # syntax = docker/dockerfile:1.5
+# SPDX-License-Identifier: GPL-2.0-or-later
 # From QEMU v11.1.4 tests/docker/dockerfiles/emsdk-wasm64-cross.docker; zlib from
 # zlib.net/fossils (the top level keeps only the newest release).
 

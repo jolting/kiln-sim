@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // The whole Creator 5 Pro in Node: the main board (stage B), the heater
 // board and the toolhead board on QEMU (wasm), klippy (Pyodide) in
 // lockstep with all three.

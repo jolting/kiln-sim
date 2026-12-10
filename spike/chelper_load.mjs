@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Spike: klippy's chelper as a Pyodide side module, through klippy's own
 // chelper.get_ffi()
 import { loadPyodide } from 'pyodide';

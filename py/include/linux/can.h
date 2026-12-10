@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 // struct can_frame for klippy's chelper under Emscripten (its CAN bus
 // path is compiled, never used: the board is on a UART)
 #ifndef KILN_LINUX_CAN_H

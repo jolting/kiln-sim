@@ -218,4 +218,33 @@ on). `spike/lockstep_klippy.mjs` runs the same under Node.
 
 ## License
 
-GNU GPLv3 (`LICENSE`). three.js is MIT, used as a dependency.
+Two licenses, by directory; each file says which in its header
+(`SPDX-License-Identifier`).
+
+- **Everything outside `qemu/`**: GNU GPL v3 or later (`LICENSE`): the
+  page, the simulated printer, klippy's lockstep host (`py/`, with
+  Klipper's klippy, GPLv3), the spikes. The committed WebAssembly builds
+  come from GPLv3 sources: `src/mcu/wasm/` from Klipper, `src/motor/wasm/`
+  from Kiln OS's step glue with SimpleFOC (MIT) compiled in; their
+  `BUILD.txt` says which versions.
+- **`qemu/`**: the emulated boards are QEMU machines, so this directory
+  follows QEMU, which as a whole is GNU GPL v2 (`qemu/COPYING`):
+  - our machines (`qemu/hw/arm/kiln_*`) and scripts: GPL v2 or later;
+  - the patches (`qemu/patches/`, `qemu/wasm/0002-*`) change QEMU files
+    and are under those files' licenses: GPL-2.0-or-later
+    (`target/arm/ptw.c`, `m_helper.c`, `helper-defs.h`,
+    `hw/timer/armv7m_systick.c`, `include/exec/icount.h`, the wasm
+    backend's `tcg/wasm64.c`), LGPL-2.1-or-later (`accel/tcg/cputlb.c`,
+    `cpu-exec.c`, `target/arm/tcg/translate.c`, `op_helper.c`,
+    `target/arm/cpu.h`) or MIT (the icount and timer files in `accel/tcg/`
+    and `util/`, the backend's `tcg-target.*`); files with no license
+    header (`include/qemu/timer.h`, build files) are GPL v2, QEMU's
+    default;
+  - `qemu/wasm/0001-*` is the wasm64 TCG backend series (Kohei
+    Tokunaga, v4) rebased onto v11.1.4, under its files' own headers.
+
+  A QEMU built from v11.1.4 with these patches is GPL v2; its source is
+  QEMU v11.1.4 plus this directory.
+
+Dependencies keep their own licenses: three.js (MIT), Pyodide (MPL-2.0,
+staged into `public/pyodide/`, not committed).

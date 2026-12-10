@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Boot a firmware image on the wasm build of QEMU's kiln-c5-mainboard under
 // Node and watch the shared-memory bridge (emulated clock, USART0, events).
 // usage: node run_node.mjs <qemu-system-arm.js> <image.bin> [seconds]

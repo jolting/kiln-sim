@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Klippy under Pyodide in lockstep with the emulated board, in Node.
 // usage: node --experimental-wasm-jspi spike/lockstep_klippy.mjs <qemu-system-arm.js> <image.bin> <printer.cfg> [wall seconds]
 import fs from 'node:fs';

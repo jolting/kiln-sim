@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Spike: drive the emulated board in lockstep from Node, 1 ms at a time
 import fs from 'node:fs';
 import path from 'node:path';

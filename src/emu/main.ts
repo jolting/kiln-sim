@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // The Creator 5 Pro mainboard firmware on QEMU (kiln-c5-mainboard)
 // compiled to wasm, alone or with klippy (Pyodide) in lockstep on its
 // clock. See kilnboard.js (the board) and klippyhost.js (klippy's side).

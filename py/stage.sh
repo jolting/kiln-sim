@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Put lockstep klippy's files where the page loads them (public/, git-
 # ignored): Pyodide (public/pyodide/), klippy's tree with the glue and the
 # configs as one zip, and chelper built for Pyodide (public/klippy/).

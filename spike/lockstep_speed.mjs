@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Where the wall time goes with the whole printer moving: klippy vs each board.
 // usage: node --experimental-wasm-jspi spike/lockstep_speed.mjs <qemu-system-arm.js> <fw dir> [wall s]
 import fs from 'node:fs';
