@@ -219,48 +219,55 @@ export class Creator5Model {
     const OX1 = X1 + t;
     const OYf = Yf - 4;
     const OYb = Yb + 4;
-    const band = 46; // the gray band across the top of the front
+    const band = 46; // the gray band over the door
     // base cabinet and feet
     b.box(M.body, OX0, OX1, OYf, OYb, 10, BASE);
     b.box(M.bodyDark, OX0 + 6, OX1 - 6, OYf - 1, OYf + 2, 16, BASE - 8);
     for (const x of [OX0 + 30, OX1 - 30]) for (const y of [OYf + 30, OYb - 30]) b.cyl(M.black, 14, x, y, 0, 10, 12);
     // corner posts of the lower body
     for (const x of [OX0 + t / 2, OX1 - t / 2]) for (const y of [OYf + t / 2, OYb - t / 2]) b.box(M.body, x - t / 2, x + t / 2, y - t / 2, y + t / 2, BASE, LOW);
-    // top rim of the lower body
-    b.box(M.body, OX0, OX1, OYf, OYf + 30, LOW - band, LOW);
+    // Klipper's axes against the cabinet (Flashforge's drawings): the door
+    // and the screen face +X, with the docks (+Y) to the door's right; the
+    // -Y face is a closed panel with the chamber exhaust fan; the spools,
+    // filament inlets and power socket are on +Y
+    // top rim of the lower body; the band over the door on +X
+    b.box(M.body, OX0, OX1, OYf, OYf + t, LOW - 16, LOW);
     b.box(M.body, OX0, OX1, OYb - t, OYb, LOW - 16, LOW);
     b.box(M.body, OX0, X0, OYf, OYb, LOW - 16, LOW);
-    b.box(M.body, X1, OX1, OYf, OYb, LOW - 16, LOW);
-    // front: stiles around the door, the right one wider
-    b.box(M.body, OX0, X0 + 6, OYf, OYf + 4, BASE, LOW - band);
-    b.box(M.body, X1 - 30, OX1, OYf, OYf + 4, BASE, LOW - band);
-    b.box(M.body, OX0, OX1, OYf, OYf + 4, BASE, BASE + 18);
-    // door: dark frame, glass, handle on the right, hinges on the left
-    const dx0 = X0 + 6;
-    const dx1 = X1 - 30;
+    b.box(M.body, OX1 - 30, OX1, OYf, OYb, LOW - band, LOW);
+    // the closed panels: -Y and +Y (the back wall); -X is plexiglass
+    b.box(M.body, X0, X1, OYf, Yf, BASE, LOW - 16);
+    b.box(M.body, X0, X1, Yb, OYb, BASE, LOW - 16);
+    // exhaust fan grille on the -Y panel, upper right as you face it
+    b.box(M.black, X1 - 150, X1 - 40, OYf - 2, OYf, LOW - 150, LOW - 40);
+    // +X: stiles around the door, the one under the screen (+Y) wider
+    b.box(M.body, OX1 - 4, OX1, OYf, Yf + 6, BASE, LOW - band);
+    b.box(M.body, OX1 - 4, OX1, Yb - 30, OYb, BASE, LOW - band);
+    b.box(M.body, OX1 - 4, OX1, OYf, OYb, BASE, BASE + 18);
+    // door: dark frame, glass, hinges at -Y, handle at +Y
+    const dy0 = Yf + 6;
+    const dy1 = Yb - 30;
     const dh0 = BASE + 18;
     const dh1 = LOW - band;
-    const dy = OYf - 4;
-    b.box(M.bodyDark, dx0, dx1, dy, dy + 4, dh1 - 10, dh1);
-    b.box(M.bodyDark, dx0, dx1, dy, dy + 4, dh0, dh0 + 10);
-    b.box(M.bodyDark, dx0, dx0 + 10, dy, dy + 4, dh0, dh1);
-    b.box(M.bodyDark, dx1 - 10, dx1, dy, dy + 4, dh0, dh1);
-    b.box(M.silver, dx1 - 30, dx1 - 20, dy - 10, dy, (dh0 + dh1) / 2 - 45, (dh0 + dh1) / 2 + 45);
-    for (const h of [dh0 + 40, dh1 - 60]) b.box(M.black, dx0 - 4, dx0 + 6, dy - 3, dy + 4, h, h + 30);
-    // back wall (opaque): power inlet, chamber cooling intake, filament inlets
-    b.box(M.body, X0, X1, Yb, OYb, BASE, LOW - 16);
+    const dx = OX1;
+    b.box(M.bodyDark, dx, dx + 4, dy0, dy1, dh1 - 10, dh1);
+    b.box(M.bodyDark, dx, dx + 4, dy0, dy1, dh0, dh0 + 10);
+    b.box(M.bodyDark, dx, dx + 4, dy0, dy0 + 10, dh0, dh1);
+    b.box(M.bodyDark, dx, dx + 4, dy1 - 10, dy1, dh0, dh1);
+    b.box(M.silver, dx + 4, dx + 14, dy1 - 30, dy1 - 20, (dh0 + dh1) / 2 - 45, (dh0 + dh1) / 2 + 45);
+    for (const h of [dh0 + 40, dh1 - 60]) b.box(M.black, dx - 4, dx + 3, dy0 - 6, dy0 + 4, h, h + 30);
+    // back wall (+Y): power socket, filament inlets
     b.box(M.black, X1 - 70, X1 - 30, OYb, OYb + 3, BASE + 20, BASE + 50);
-    b.box(M.black, (X0 + X1) / 2 - 30, (X0 + X1) / 2 + 30, OYb, OYb + 2, BASE + 90, BASE + 150);
     for (const x of this.dockX) {
       const inlet = new THREE.TorusGeometry(6, 2, 6, 14);
       b.place(inlet, M.silver, x, LOW - 40, -(OYb + 1));
     }
-    // the screen: on the front band, right side, tilted back
-    const sx = X1 - 70;
+    // the screen: on the band over the door, at its +Y end, tilted back
+    const sy = Yb - 60;
     const sh = LOW - band / 2;
-    b.place(new THREE.BoxGeometry(92, 54, 10), M.black, sx, sh, -(OYf - 6), -0.25, 0, 0);
+    b.place(new THREE.BoxGeometry(10, 54, 92), M.black, OX1 + 6, sh, -sy, 0, 0, 0.25);
     const face = mat(0x1d3550, { emissive: new THREE.Color(0x2b6aa0), emissiveIntensity: 0.25 });
-    b.place(new THREE.BoxGeometry(80, 44, 1), face, sx, sh - 1.2, -(OYf - 6) + 5.2, -0.25, 0, 0);
+    b.place(new THREE.BoxGeometry(1, 44, 80), face, OX1 + 11.2, sh - 1.2, -sy, 0, 0, 0.25);
     // hood: thin dark edges
     const e = 6;
     for (const x of [OX0, OX1 - e]) for (const y of [OYf, OYb - e]) b.box(M.bodyDark, x, x + e, y, y + e, LOW, TOP);
@@ -275,11 +282,9 @@ export class Creator5Model {
     // glass: door, lower sides, hood (drawn after the opaque parts)
     const g = new Batch();
     const door = glass(0x7d8e9e, 0.12);
-    const side = glass(0x343a42, 0.32);
     const hood = glass(0x2a2e35, 0.26);
-    g.box(door, dx0 + 10, dx1 - 10, dy + 1, dy + 3, dh0 + 10, dh1 - 10);
-    g.box(side, OX0, OX0 + 2, OYf + t, OYb - t, BASE, LOW - 16);
-    g.box(side, OX1 - 2, OX1, OYf + t, OYb - t, BASE, LOW - 16);
+    g.box(door, dx + 1, dx + 3, dy0 + 10, dy1 - 10, dh0 + 10, dh1 - 10);
+    g.box(glass(0x343a42, 0.32), OX0, OX0 + 2, OYf + t, OYb - t, BASE, LOW - 16);
     g.box(hood, OX0 + e, OX1 - e, OYf, OYf + 2, LOW + e, TOP - e);
     g.box(hood, OX0 + e, OX1 - e, OYb - 2, OYb, LOW + e, TOP - e);
     g.box(hood, OX0, OX0 + 2, OYf + e, OYb - e, LOW + e, TOP - e);
@@ -293,27 +298,27 @@ export class Creator5Model {
     const { X0, X1, Yf, Yb, BASE, LOW, M } = this;
     const b = new Batch();
     b.box(M.bodyDark, X0, X1, Yf, Yb, BASE, BASE + 2); // chamber floor
-    // chamber light: a bar at the top front
+    // chamber light: a bar along the top of the door side
     const light = mat(0xffffff, { emissive: new THREE.Color(0xeaf2ff), emissiveIntensity: 1.2 });
-    b.box(light, X0 + 30, X1 - 50, Yf + 2, Yf + 8, LOW - 54, LOW - 48);
-    // air filter on the left wall, at the back
-    b.box(M.black, X0, X0 + 6, Yb - 190, Yb - 100, BASE + 130, BASE + 230);
-    b.box(M.bodyDark, X0 + 6, X0 + 8, Yb - 186, Yb - 104, BASE + 134, BASE + 226);
-    // auxiliary cooling fan housing: top of the left wall, front
-    b.box(M.black, X0, X0 + 26, Yf + 40, Yf + 120, LOW - 80, LOW - 20);
-    // the exhaust fan housing on the back wall, upper right
-    b.box(M.black, X1 - 120, X1 - 20, Yb - 10, Yb, LOW - 130, LOW - 30);
+    b.box(light, X1 - 8, X1 - 2, Yf + 30, Yb - 50, LOW - 54, LOW - 48);
+    // air filter and auxiliary cooling fan on the closed -Y panel, left of
+    // the exhaust fan
+    b.box(M.black, X0 + 30, X0 + 120, Yf, Yf + 6, BASE + 130, BASE + 230);
+    b.box(M.bodyDark, X0 + 34, X0 + 116, Yf + 6, Yf + 8, BASE + 134, BASE + 226);
+    b.box(M.black, X0 + 150, X0 + 230, Yf, Yf + 26, LOW - 80, LOW - 20);
+    // the chamber exhaust fan housing on the -Y panel
+    b.box(M.black, X1 - 150, X1 - 40, Yf, Yf + 10, LOW - 150, LOW - 40);
     b.into(this.root);
     const lamp = new THREE.PointLight(0xf2f6ff, 0.55, 0, 0);
-    lamp.position.set((X0 + X1) / 2, LOW - 70, -(Yf + 40));
+    lamp.position.set(X1 - 40, LOW - 70, -(Yf + Yb) / 2);
     this.root.add(lamp);
-    // spinning fans: auxiliary (axis X, on the left wall) and exhaust (axis Y)
+    // spinning fans: auxiliary and exhaust, both on the -Y panel (axis Y)
     const aux = makeFan(24, M.black, M.fanBlade);
-    aux.fan.rotation.z = Math.PI / 2;
-    aux.fan.position.set(X0 + 28, LOW - 50, -(Yf + 80));
+    aux.fan.rotation.x = Math.PI / 2;
+    aux.fan.position.set(X0 + 190, LOW - 50, -(Yf + 28));
     const ex = makeFan(42, M.black, M.fanBlade);
     ex.fan.rotation.x = Math.PI / 2;
-    ex.fan.position.set(X1 - 70, LOW - 80, -(Yb - 12));
+    ex.fan.position.set(X1 - 95, LOW - 95, -(Yf + 12));
     this.root.add(aux.fan, ex.fan);
     this.chamberFans.push(aux.rotor, ex.rotor);
   }
