@@ -52,17 +52,6 @@ diff --git a/accel/tcg/tcg-accel-ops-icount.c b/accel/tcg/tcg-accel-ops-icount.c
 index d0f7b41..253dd42 100644
 --- a/accel/tcg/tcg-accel-ops-icount.c
 +++ b/accel/tcg/tcg-accel-ops-icount.c
-@@ -68,8 +68,8 @@ static int64_t icount_get_limit(void)
- 
- static void icount_notify_aio_contexts(void)
- {
--    /* Wake up other AioContexts.  */
--    qemu_clock_notify(QEMU_CLOCK_VIRTUAL);
-+    /* Wake up other AioContexts that have a timer due.  */
-+    qemu_clock_notify_expired(QEMU_CLOCK_VIRTUAL);
-     qemu_clock_run_timers(QEMU_CLOCK_VIRTUAL);
- }
- 
 @@ -153,7 +153,7 @@ void icount_handle_interrupt(CPUState *cpu, int mask)
  
      tcg_handle_interrupt(cpu, mask);

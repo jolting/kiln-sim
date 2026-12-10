@@ -12,7 +12,7 @@ const EV_HEAD = 56, EV_TAIL = 60, EV_LOST = 64, FLAGS = 68;
 const RUN_UNTIL = 72, PARK_VIRT = 80, RUN_SEQ = 88, PARK_SEQ = 92;
 const TX = 96, TX_SIZE = 64 * 1024, RX = TX + TX_SIZE, RX_SIZE = 16 * 1024;
 const EV = RX + RX_SIZE, EV_COUNT = 65536, REC = 16;
-export const FREE_RUN = 1, LOCKSTEP = 2, ATTENTION = 4;
+export const FREE_RUN = 1, LOCKSTEP = 2, ATTENTION = 4, PROFILE = 8;
 
 export class KilnBoard {
   /**

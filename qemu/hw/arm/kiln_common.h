@@ -35,6 +35,7 @@ typedef struct QEMU_PACKED {
 #define KB_FREE_RUN 1u   /* no real-time cap */
 #define KB_LOCKSTEP 2u   /* the host drives the clock */
 #define KB_ATTENTION 4u  /* lockstep: the host has work, park now */
+#define KB_PROFILE 8u    /* sample the core's PC into the events (EV_PC) */
 typedef struct {
     uint32_t magic;               /* 'KILN' */
     uint32_t version;
@@ -71,6 +72,7 @@ enum {
     EV_GPIO_MODE = 2,   /* unit port, index pin, value mode (0-3) */
     EV_TIMER_REG = 3,   /* unit timer, index register offset, value */
     EV_RESET = 4,       /* value: RCU_RSTSCK flags after the reset */
+    EV_PC = 9,          /* KB_PROFILE: value the PC, index the IPSR */
     IN_GPIO_LEVEL = 0x81, /* unit port, index pin, value level */
 };
 
@@ -94,6 +96,7 @@ void kiln_common_init(const KilnHostHooks *hooks);
  * the page's bytes in through the machine's receiver.
  */
 bool kiln_serial_tx(uint8_t ch);
-void kiln_serial_attach(int (*can_receive)(void), void (*receive)(uint8_t ch));
+void kiln_serial_attach(int (*can_receive)(void), void (*receive)(uint8_t ch),
+                        uint32_t baud);
 
 #endif

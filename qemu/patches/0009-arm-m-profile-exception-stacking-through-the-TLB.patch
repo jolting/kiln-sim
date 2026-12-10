@@ -1,0 +1,54 @@
+From: Hunter Laux
+Subject: [PATCH] target/arm: M-profile exception stacking through the TLB
+
+v7m_stack_write() and v7m_stack_read() walked the MPU/SAU (get_phys_addr)
+for every word stacked or unstacked: 8 words per exception entry and
+return, 17 more with lazy FP state. Try the softmmu TLB first, without
+faulting and for the same mmu_idx (so the same permission check): plain
+RAM it maps goes straight to host memory. A miss that faults, MMIO and
+code pages take the full path as before, with its fault reporting.
+
+--- a/target/arm/tcg/m_helper.c
++++ b/target/arm/tcg/m_helper.c
+@@ -18,6 +18,7 @@
+ #include "exec/page-protection.h"
+ #ifdef CONFIG_TCG
+ #include "accel/tcg/cpu-ldst-common.h"
++#include "accel/tcg/probe.h"
+ #include "semihosting/common-semi.h"
+ #endif
+ #if !defined(CONFIG_USER_ONLY)
+@@ -222,6 +223,18 @@
+     bool secure = mmu_idx & ARM_MMU_IDX_M_S;
+     int exc;
+     bool exc_secure;
++    void *host;
++
++    /*
++     * Fast path: plain RAM the TLB already maps writable for this mmu_idx
++     * (the same MPU/SAU check); anything else (a miss that faults, MMIO,
++     * code pages) goes the full way below
++     */
++    if (probe_access_flags(env, addr, 4, MMU_DATA_STORE, mmu_idx, true,
++                           &host, 0) == 0 && host) {
++        stl_le_p(host, value);
++        return true;
++    }
+ 
+     if (!get_phys_addr(env, addr, MMU_DATA_STORE, 0, mmu_idx, &res, &fi)) {
+         /* MPU/SAU lookup failed */
+@@ -311,6 +324,14 @@
+     int exc;
+     bool exc_secure;
+     uint32_t value;
++    void *host;
++
++    /* Fast path: plain RAM the TLB already maps readable (as above) */
++    if (probe_access_flags(env, addr, 4, MMU_DATA_LOAD, mmu_idx, true,
++                           &host, 0) == 0 && host) {
++        *dest = ldl_le_p(host);
++        return true;
++    }
+ 
+     if (!get_phys_addr(env, addr, MMU_DATA_LOAD, 0, mmu_idx, &res, &fi)) {
+         /* MPU/SAU lookup failed */

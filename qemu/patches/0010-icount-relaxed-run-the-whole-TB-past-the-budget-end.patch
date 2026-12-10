@@ -1,0 +1,32 @@
+From: Hunter Laux
+Subject: [PATCH] icount: relaxed, run the whole TB past the budget's end
+
+When the instruction budget ended inside the next TB, cpu_exec translated
+a copy of it cut to the instructions left, which (being new each time)
+ran once and was thrown away: thousands of TBs a second translated for a
+firmware with a fast timer. With icount_relaxed_io, run the whole TB
+instead: the virtual clock passes the deadline by at most the TB's
+length (a few instructions), as a real core finishes the instructions in
+flight before it takes an interrupt.
+
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -935,7 +935,17 @@
+     if (insns_left > 0 && insns_left < tb->icount)  {
+         assert(insns_left <= CF_COUNT_MASK);
+         assert(cpu->icount_extra == 0);
+-        cpu->cflags_next_tb = (tb->cflags & ~CF_COUNT_MASK) | insns_left;
++        if (icount_relaxed_io) {
++            /*
++             * Relaxed: run the whole TB, past the deadline by at most its
++             * length, rather than translating (and interpreting, once) a
++             * copy cut to the instructions left
++             */
++            cpu->icount_budget += tb->icount - insns_left;
++            cpu->neg.icount_decr.u16.low = tb->icount;
++        } else {
++            cpu->cflags_next_tb = (tb->cflags & ~CF_COUNT_MASK) | insns_left;
++        }
+     }
+ #endif
+ }

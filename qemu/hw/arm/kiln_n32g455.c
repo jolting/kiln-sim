@@ -821,7 +821,10 @@ static void kiln_n32_init(MachineState *machine, int which)
     qemu_register_reset(kiln_n32_reset, NULL);
     usart_irq = qdev_get_gpio_in(dev, USART1_IRQ);
     if (KB) {
-        kiln_serial_attach(usart_bridge_can_receive, usart_bridge_receive);
+        /* Kiln OS creator5.cfg: the toolhead board at 460800, the heater
+         * board at 230400 */
+        kiln_serial_attach(usart_bridge_can_receive, usart_bridge_receive,
+                           which == BOARD_EBOARD ? 460800 : 230400);
     } else {
         qemu_chr_fe_init(&usart_chr, serial_hd(0), &error_fatal);
         qemu_chr_fe_set_handlers(&usart_chr, usart_can_receive, usart_receive,

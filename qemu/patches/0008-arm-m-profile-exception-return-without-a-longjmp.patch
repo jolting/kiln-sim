@@ -1,0 +1,75 @@
+From: Hunter Laux
+Subject: [PATCH] target/arm: M-profile exception return without a longjmp
+
+An exception return raised EXCP_EXCEPTION_EXIT from inside the TB, which
+leaves it by cpu_loop_exit()'s longjmp: costly where longjmp is emulated
+(Emscripten). Mark the exception pending in a helper and leave the TB
+normally instead; cpu_handle_interrupt() returns at once when an
+exception is pending, so cpu_handle_exception() takes it first, as it
+would have after the longjmp.
+
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -832,7 +832,12 @@
+      * this instruction (compare SWI, HVC, SMC handling).
+      */
+     gen_ss_advance(s);
+-    gen_exception_internal(EXCP_EXCEPTION_EXIT);
++    if (s->ss_active) {
++        gen_exception_internal(EXCP_EXCEPTION_EXIT);
++    } else {
++        gen_helper_v7m_excret_pending(tcg_env);
++        tcg_gen_exit_tb(NULL, 0);
++    }
+ }
+ 
+ static inline void gen_bxns(DisasContext *s, int rm)
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -47,6 +47,7 @@
+ DEF_HELPER_FLAGS_3(sel_flags, TCG_CALL_NO_RWG_SE,
+                    i32, i32, i32, i32)
+ DEF_HELPER_2(exception_internal, noreturn, env, i32)
++DEF_HELPER_1(v7m_excret_pending, void, env)
+ DEF_HELPER_3(exception_with_syndrome, noreturn, env, i32, i32)
+ DEF_HELPER_4(exception_with_syndrome_el, noreturn, env, i32, i32, i32)
+ DEF_HELPER_2(exception_bkpt_insn, noreturn, env, i32)
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -767,6 +767,19 @@
+     cpu_loop_exit(cs);
+ }
+ 
++/*
++ * M-profile exception return without leaving the TB by longjmp: mark the
++ * EXCEPTION_EXIT pending; the TB then exits normally and cpu_exec_loop
++ * handles it before anything else (cpu_handle_interrupt sees it pending)
++ */
++void HELPER(v7m_excret_pending)(CPUARMState *env)
++{
++    CPUState *cs = env_cpu(env);
++
++    cs->exception_index = EXCP_EXCEPTION_EXIT;
++    cs->neg.can_do_io = true;
++}
++
+ /* Raise an exception with the specified syndrome register value */
+ void HELPER(exception_with_syndrome_el)(CPUARMState *env, uint32_t excp,
+                                         uint32_t syndrome, uint32_t target_el)
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -791,6 +791,14 @@
+         return false;
+     }
+ 
++    /*
++     * An exception a TB left pending without a longjmp (Arm M-profile
++     * exception return): cpu_handle_exception takes it first
++     */
++    if (unlikely(cpu->exception_index >= 0)) {
++        return true;
++    }
++
+     /* Clear the interrupt flag now since we're processing
+      * cpu->interrupt_request and cpu->exit_request.
+      * Ensure zeroing happens before reading cpu->exit_request or

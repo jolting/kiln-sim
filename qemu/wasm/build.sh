@@ -14,11 +14,16 @@ SIM=$(cd "$HERE/../.." && pwd)
 Q=$(cd "${1:?QEMU v11.1.4 checkout}" && pwd)
 IMAGE=kiln-qemu-wasm64-cross:4.0.23
 
+# each patch applied leaves a stamp (a later patch can change lines an
+# earlier one added, so "does it reverse?" can't tell for every patch)
+mkdir -p "$Q/.kiln-patches"
 for p in "$HERE"/0*.patch; do
-    if patch -d "$Q" -p1 --dry-run -R -s -f < "$p" >/dev/null 2>&1; then
-        continue # applied already
+    stamp="$Q/.kiln-patches/$(basename "$p")"
+    [ -e "$stamp" ] && continue
+    if ! patch -d "$Q" -p1 --dry-run -R -s -f < "$p" >/dev/null 2>&1; then
+        patch -d "$Q" -p1 -s < "$p"
     fi
-    patch -d "$Q" -p1 -s < "$p"
+    touch "$stamp"
 done
 "$SIM/qemu/setup.sh" "$Q"
 
@@ -26,6 +31,8 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 ||
     docker build -t "$IMAGE" -f "$HERE/emsdk-wasm64-cross.docker" "$HERE"
 
 mkdir -p "$Q/build-wasm"
+# the tree must be at /qemu: configs/meson/emscripten.txt reads the vCPU
+# thread's Asyncify exclusions from /qemu/tcg/wasm64/ (0002-*.patch)
 docker run --rm -u "$(id -u):$(id -g)" -v "$Q:/qemu" -w /qemu/build-wasm -e JOBS="${JOBS:-16}" "$IMAGE" bash -c '
     set -e
     export HOME=/tmp

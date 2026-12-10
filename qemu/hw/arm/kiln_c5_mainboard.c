@@ -1027,11 +1027,13 @@ static void motor_deriv(const MotorState *x, double va, double vb, MotorState *d
 {
     const double p = M_POLES, psi = M_KT / p, te = p * x->th;
     const double se = sin(te), ce = cos(te);
+    /* sin 4te from se, ce (double angle twice) */
+    const double s2 = 2 * se * ce, c2 = ce * ce - se * se, s4 = 2 * s2 * c2;
     const double ua = va - M_VDT * tanh(x->ia / 0.02);
     const double ub = vb - M_VDT * tanh(x->ib / 0.02);
     dx->ia = (ua - M_R * x->ia + p * x->w * psi * se) / M_L;
     dx->ib = (ub - M_R * x->ib - p * x->w * psi * ce) / M_L;
-    const double T = p * psi * (x->ib * ce - x->ia * se) - M_TD * sin(4 * te);
+    const double T = p * psi * (x->ib * ce - x->ia * se) - M_TD * s4;
     dx->th = x->w;
     dx->w = (T - M_B * x->w - M_TC * tanh(x->w / 0.05)) / M_J;
 }
@@ -1051,20 +1053,18 @@ static void motor_advance(Motor *m, int64_t now)
     int n = MAX(1, (int)ceil(dt_total / 10e-6));
     double h = dt_total / n;
     for (int i = 0; i < n; i++) {
-        MotorState *s = &m->s, k1, k2, k3, k4, t;
+        MotorState *s = &m->s, k1, k2, t;
         double va = VBUS * (fa - ra) - (fabs(s->ia) > 1e-3 ? VBUS * oa * (s->ia > 0 ? 1 : -1) : 0);
         double vb = VBUS * (fb - rb) - (fabs(s->ib) > 1e-3 ? VBUS * ob * (s->ib > 0 ? 1 : -1) : 0);
+        /* Heun (second order): the fastest time constants (L/R 1.5 ms,
+         * the diode drop's ~0.2 ms) are far above the 10 us step */
         motor_deriv(s, va, vb, &k1);
-        t = (MotorState){ s->ia + 0.5 * h * k1.ia, s->ib + 0.5 * h * k1.ib, s->th + 0.5 * h * k1.th, s->w + 0.5 * h * k1.w };
+        t = (MotorState){ s->ia + h * k1.ia, s->ib + h * k1.ib, s->th + h * k1.th, s->w + h * k1.w };
         motor_deriv(&t, va, vb, &k2);
-        t = (MotorState){ s->ia + 0.5 * h * k2.ia, s->ib + 0.5 * h * k2.ib, s->th + 0.5 * h * k2.th, s->w + 0.5 * h * k2.w };
-        motor_deriv(&t, va, vb, &k3);
-        t = (MotorState){ s->ia + h * k3.ia, s->ib + h * k3.ib, s->th + h * k3.th, s->w + h * k3.w };
-        motor_deriv(&t, va, vb, &k4);
-        s->ia += h / 6 * (k1.ia + 2 * k2.ia + 2 * k3.ia + k4.ia);
-        s->ib += h / 6 * (k1.ib + 2 * k2.ib + 2 * k3.ib + k4.ib);
-        s->th += h / 6 * (k1.th + 2 * k2.th + 2 * k3.th + k4.th);
-        s->w += h / 6 * (k1.w + 2 * k2.w + 2 * k3.w + k4.w);
+        s->ia += h / 2 * (k1.ia + k2.ia);
+        s->ib += h / 2 * (k1.ib + k2.ib);
+        s->th += h / 2 * (k1.th + k2.th);
+        s->w += h / 2 * (k1.w + k2.w);
         /* an open bridge can't reverse the current: it stops at zero */
         if (oa > 0.999 && fabs(s->ia) < 2e-3) {
             s->ia = 0;
@@ -1708,7 +1708,7 @@ static void kiln_c5_mainboard_init(MachineState *machine)
 
     usart_irq = qdev_get_gpio_in(dev, USART0_IRQ);
     if (KB) {
-        kiln_serial_attach(usart_bridge_can_receive, usart_bridge_receive);
+        kiln_serial_attach(usart_bridge_can_receive, usart_bridge_receive, 230400);
     } else {
         qemu_chr_fe_init(&usart_chr, serial_hd(0), &error_fatal);
         qemu_chr_fe_set_handlers(&usart_chr, usart_can_receive, usart_receive,

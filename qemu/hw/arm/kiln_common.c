@@ -115,6 +115,8 @@ bool kiln_serial_tx(uint8_t ch)
 }
 
 /* The page's bytes in (browser): one at a time, as the receiver takes them */
+static int64_t serial_byte_ns = 43403; /* 230400 baud until attached */
+
 static void bridge_rx_poll(void *opaque)
 {
     if (KB && serial_can_receive && serial_can_receive()) {
@@ -126,18 +128,22 @@ static void bridge_rx_poll(void *opaque)
         }
     }
     /*
-     * 230400 baud: a byte every 43 us; poll faster than that while bytes
-     * wait, every millisecond when none do (each poll costs the core a
-     * trip out of its translated code). Lockstep's resume polls at once.
+     * While bytes wait, one per byte time on the wire (10 bits at the
+     * board's baud rate), as the real UART gets them; every millisecond
+     * when none do (each poll costs the core a trip out of its translated
+     * code). Lockstep's resume polls at once.
      */
     bool waiting = qatomic_read(&KB->rx_tail) != qatomic_load_acquire(&KB->rx_head);
-    timer_mod(bridge_rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (waiting ? 20000 : 1000000));
+    timer_mod(bridge_rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+              (waiting ? serial_byte_ns : 1000000));
 }
 
-void kiln_serial_attach(int (*can_receive)(void), void (*receive)(uint8_t ch))
+void kiln_serial_attach(int (*can_receive)(void), void (*receive)(uint8_t ch),
+                        uint32_t baud)
 {
     serial_can_receive = can_receive;
     serial_receive = receive;
+    serial_byte_ns = 10 * NANOSECONDS_PER_SECOND / baud;
     if (KB && !bridge_rx_timer) {
         bridge_rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bridge_rx_poll, NULL);
         timer_mod(bridge_rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 20000);
@@ -392,6 +398,28 @@ static void vclock_init(void)
 }
 
 
+/*
+ * A profile of the firmware (KB_PROFILE, or KILN_PROFILE natively): the
+ * core's PC at pseudo-random points of the emulated clock (mean 100 us;
+ * random so it doesn't lock to the firmware's periodic work)
+ */
+static QEMUTimer *profile_timer;
+static uint32_t profile_rng = 0x12345678;
+
+static void profile_cb(void *opaque)
+{
+    if (KB && !(qatomic_read(&KB->flags) & KB_PROFILE)) {
+        /* off: look again in 10 ms */
+        timer_mod(profile_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 10000000);
+        return;
+    }
+    CPUARMState *env = &ARM_CPU(first_cpu)->env;
+    kiln_event(EV_PC, 0, env->v7m.exception, env->regs[15]);
+    profile_rng = profile_rng * 1664525u + 1013904223u;
+    timer_mod(profile_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+              50000 + (profile_rng >> 16) * 100000 / 65536);
+}
+
 void kiln_common_init(const KilnHostHooks *h)
 {
     hooks = h;
@@ -403,6 +431,10 @@ void kiln_common_init(const KilnHostHooks *h)
         kiln_chr_on = true;
     }
     vclock_init();
+    if (KB || getenv("KILN_PROFILE")) {
+        profile_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, profile_cb, NULL);
+        timer_mod(profile_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 100000);
+    }
     if (KB) {
         lockstep_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, lockstep_timer_cb, NULL);
         lockstep_arm();

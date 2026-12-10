@@ -17,10 +17,15 @@ K
 # the machines and what they share (an earlier setup listed one file)
 sed -i "/CONFIG_KILN_C5_MAINBOARD/d" "$Q/hw/arm/meson.build"
 sed -i "/CONFIG_OLIMEX_STM32_H405/a arm_common_ss.add(when: 'CONFIG_KILN_C5_MAINBOARD', if_true: files('kiln_c5_mainboard.c', 'kiln_n32g455.c', 'kiln_common.c'))" "$Q/hw/arm/meson.build"
+# each patch applied leaves a stamp (a later patch can change lines an
+# earlier one added, so "does it reverse?" can't tell for every patch)
+mkdir -p "$Q/.kiln-patches"
 for p in "$HERE"/patches/*.patch; do
-    if patch -d "$Q" -p1 --dry-run -R -s -f < "$p" >/dev/null 2>&1; then
-        continue # applied already
+    stamp="$Q/.kiln-patches/$(basename "$p")"
+    [ -e "$stamp" ] && continue
+    if ! patch -d "$Q" -p1 --dry-run -R -s -f < "$p" >/dev/null 2>&1; then
+        patch -d "$Q" -p1 -s < "$p"
     fi
-    patch -d "$Q" -p1 -s < "$p"
+    touch "$stamp"
 done
 echo "Kiln machines added to $Q"
