@@ -138,12 +138,20 @@ periodic stats) and stays up; SET_PIN on PB5 comes out as level events at
 the scheduled times; at boot the motor pins become low outputs
 (creator5_stage_off); the bench image's debug_test_hang ends in a free
 watchdog reset, RCU_RSTSCK 0x0c000003 at power-on, 0x20000003 after it, as
-read on the printer after its hangs. Timing: QEMU's instruction counting is
-slower than a real 600 MHz M7 when the firmware is busy, so with a native
-klippy the clock is kept near wall time (`shift=auto`; klippy measures it
-at about 640 MHz). Exact instruction time comes when klippy runs on the
-emulator's clock (klippy in the page, its monotonic time from the
-emulator).
+read on the printer after its hangs. Timing: the whole printer can run on the chip's time. With
+`KILN_VCLOCK=<file>` the machine publishes its emulated clock in a shared
+page, and `qemu/klippy_tree.sh` makes a klippy (`build/klippy/`) whose
+`get_monotonic()` reads it: its reactor, serial queue and clock sync all
+run on the emulated clock. With exact instruction counting
+(`-icount shift=0,align=off,sleep=on`, one instruction per nanosecond)
+klippy measures the chip at 599.98-599.99 MHz, no shutdowns, events at
+their scheduled times. Emulated time never runs ahead of wall time
+(klippy's sleeps only wake early). It runs at about 13% of wall time:
+Klipper's idle loop on the M7 spins on nop (no wfi, which can stop the
+cycle counter), and QEMU executes every spin; treating that loop as wfi
+is the next speed-up. Without the shared clock, a native klippy needs the
+emulated clock near wall time (`shift=auto`; it then measures about
+640 MHz).
 
 ## Next
 

@@ -17,6 +17,9 @@
  *    their compare/period/mode/enable registers reported (PWM);
  *  - the free watchdog (FWDGT): a reset when it isn't fed, with the
  *    reset flag in RCU_RSTSCK; RAM keeps its contents over a reset;
+ *  - with KILN_VCLOCK=<file>: the emulated clock in a shared page, for
+ *    klippy's get_monotonic() (qemu/klippy_tree.sh), so that the whole
+ *    printer runs on the chip's time;
  *  - with -chardev ...,id=kiln: pin and timer events out, input levels
  *    in (16 byte records, kiln_board.py has the format);
  *  - every other peripheral register: a store that reads back what was
@@ -813,6 +816,76 @@ static void kiln_reset(void *opaque)
 }
 
 /****************************************************************
+ * The emulated clock for the host (KILN_VCLOCK=<file>): a page that
+ * klippy's patched get_monotonic() reads, so the whole printer runs on
+ * this chip's time
+ ****************************************************************/
+
+typedef struct {
+    uint32_t seq;        /* odd while being written */
+    uint32_t pad;
+    int64_t virt_ns;     /* the emulated clock ... */
+    int64_t host_ns;     /* ... at this host CLOCK_MONOTONIC_RAW time */
+    double rate;         /* emulated ns per host ns, lately */
+} KilnVClock;
+static KilnVClock *vclock;
+static QEMUTimer *vclock_timer;
+static int64_t vclock_prev_virt, vclock_prev_host;
+#define VCLOCK_PERIOD_NS 100000
+
+static int64_t host_raw_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
+    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+static void vclock_update(void *opaque)
+{
+    int64_t v = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t h = host_raw_ns();
+    double rate = vclock->rate;
+    if (h - vclock_prev_host >= 10000000) { /* over 10 ms or more */
+        rate = (double)(v - vclock_prev_virt) / (double)(h - vclock_prev_host);
+        vclock_prev_virt = v;
+        vclock_prev_host = h;
+    }
+    qatomic_set(&vclock->seq, vclock->seq + 1);
+    smp_wmb();
+    vclock->virt_ns = v;
+    vclock->host_ns = h;
+    vclock->rate = rate;
+    smp_wmb();
+    qatomic_set(&vclock->seq, vclock->seq + 1);
+    timer_mod(vclock_timer, v + VCLOCK_PERIOD_NS);
+}
+
+static void vclock_init(void)
+{
+    const char *path = getenv("KILN_VCLOCK");
+    if (!path) {
+        return;
+    }
+    int fd = open(path, O_RDWR | O_CREAT, 0644);
+    if (fd < 0 || ftruncate(fd, 4096) < 0) {
+        error_report("kiln-c5: KILN_VCLOCK %s: %s", path, strerror(errno));
+        exit(1);
+    }
+    vclock = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (vclock == MAP_FAILED) {
+        error_report("kiln-c5: KILN_VCLOCK mmap failed");
+        exit(1);
+    }
+    memset(vclock, 0, sizeof(*vclock));
+    vclock->rate = 1.0;
+    vclock_prev_virt = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    vclock_prev_host = host_raw_ns();
+    vclock_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, vclock_update, NULL);
+    vclock_update(NULL);
+}
+
+/****************************************************************
  * The machine
  ****************************************************************/
 
@@ -884,6 +957,7 @@ static void kiln_c5_mainboard_init(MachineState *machine)
         kiln_chr_on = true;
     }
     qemu_register_reset(kiln_reset, NULL);
+    vclock_init();
 
     usart_irq = qdev_get_gpio_in(dev, USART0_IRQ);
     qemu_chr_fe_init(&usart_chr, serial_hd(0), &error_fatal);
