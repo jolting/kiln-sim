@@ -1,0 +1,56 @@
+--- a/target/arm/tcg/translate.h
++++ b/target/arm/tcg/translate.h
+@@ -59,6 +59,8 @@
+     vaddr pc_save;
+     vaddr page_start;
+     uint32_t insn;
++    /* Kiln simulator: this CPSIE starts Klipper's M7 idle loop */
++    bool kiln_idle;
+     /* Nonzero if this instruction has been conditionally skipped.  */
+     int condjmp;
+     /* The label that will be jumped to when the instruction is skipped.  */
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -5962,7 +5962,13 @@
+         gen_helper_v7m_msr(tcg_env, addr, tmp);
+     }
+     gen_rebuild_hflags(s, false);
+-    gen_lookup_tb(s);
++    if (s->kiln_idle) {
++        /* Klipper's idle loop: sleep until an interrupt (see above) */
++        gen_update_pc(s, curr_insn_len(s));
++        s->base.is_jmp = DISAS_WFI;
++    } else {
++        gen_lookup_tb(s);
++    }
+     return true;
+ }
+ 
+@@ -6725,6 +6731,27 @@
+     dc->base.pc_next = pc;
+     dc->insn = insn;
+ 
++    /*
++     * Kiln simulator: Klipper's Cortex-M7 idle loop is "cpsie i; nop;
++     * cpsid i" (no wfi: it can stop the cycle counter). Sleeping in it
++     * until an interrupt, like a wfi, changes nothing the firmware can
++     * see when the cycle counter keeps time (the machine's DWT does),
++     * and spares executing every spin. KILN_IDLE_WFI=0 turns it off.
++     */
++    dc->kiln_idle = false;
++    if (insn == 0xb662 && arm_dc_feature(dc, ARM_FEATURE_M)) {
++        static int enabled = -1;
++        if (enabled < 0) {
++            const char *e = getenv("KILN_IDLE_WFI");
++            enabled = !(e && !strcmp(e, "0"));
++        }
++        if (enabled
++            && arm_lduw_code(env, &dc->base, pc, dc->sctlr_b) == 0xbf00
++            && arm_lduw_code(env, &dc->base, pc + 2, dc->sctlr_b) == 0xb672) {
++            dc->kiln_idle = true;
++        }
++    }
++
+     if (dc->pstate_il) {
+         /*
+          * Illegal execution state. This has priority over BTI

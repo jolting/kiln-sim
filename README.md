@@ -146,10 +146,14 @@ run on the emulated clock. With exact instruction counting
 (`-icount shift=0,align=off,sleep=on`, one instruction per nanosecond)
 klippy measures the chip at 599.98-599.99 MHz, no shutdowns, events at
 their scheduled times. Emulated time never runs ahead of wall time
-(klippy's sleeps only wake early). It runs at about 13% of wall time:
-Klipper's idle loop on the M7 spins on nop (no wfi, which can stop the
-cycle counter), and QEMU executes every spin; treating that loop as wfi
-is the next speed-up. Without the shared clock, a native klippy needs the
+(klippy's sleeps only wake early). Klipper's idle loop on the M7 spins on nop (no wfi,
+which can stop the cycle counter); `qemu/patches/0002-arm-m-profile-Klipper-idle-loop-as-wfi.patch`
+has QEMU's translator sleep in that exact sequence (`cpsie i; nop;
+cpsid i`) until an interrupt, which the firmware can't tell apart when the
+cycle counter keeps time (the machine's DWT does): emulated time then
+runs near wall time (8.4 s in 10.1 s, klippy startup included) instead
+of 13% of it, klippy still measuring 599.99 MHz. `KILN_IDLE_WFI=0`
+turns it off. Without the shared clock, a native klippy needs the
 emulated clock near wall time (`shift=auto`; it then measures about
 640 MHz).
 
