@@ -53,6 +53,7 @@
 #include "hw/arm/boot.h"
 #include "hw/arm/machines-qom.h"
 #include "target/arm/cpu.h"
+#include "exec/icount.h"
 #include "system/address-spaces.h"
 #include "system/system.h"
 #include "chardev/char-fe.h"
@@ -380,8 +381,13 @@ static void bridge_rx_poll(void *opaque)
             usart_receive(NULL, &ch, 1);
         }
     }
-    /* 230400 baud: a byte every 43 us; poll faster than that */
-    timer_mod(bridge_rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 20000);
+    /*
+     * 230400 baud: a byte every 43 us; poll faster than that while bytes
+     * wait, every millisecond when none do (each poll costs the core a
+     * trip out of its translated code). Lockstep's resume polls at once.
+     */
+    bool waiting = qatomic_read(&KB->rx_tail) != qatomic_load_acquire(&KB->rx_head);
+    timer_mod(bridge_rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (waiting ? 20000 : 1000000));
 }
 
 static uint64_t usart_read(void *opaque, hwaddr off, unsigned size)
@@ -759,6 +765,7 @@ typedef struct {
     int64_t next_at;     /* ... at this virtual time */
     QEMUTimer *cmp[4];   /* compare events (TIMER4: the ADC triggers) */
     int64_t cmp_at[4];   /* ... at these virtual times */
+    bool in_sync;        /* tim_sync() running (its motor update reads us) */
     qemu_irq irq;
     MemoryRegion mr;
 } GdTimer;
@@ -796,6 +803,15 @@ static void tim_load_shadows(GdTimer *t)
 }
 
 /* Compare events of the period starting now (TIMER4 only) */
+static void tim_sync(GdTimer *t);
+static void tim_arm(GdTimer *t);
+static uint64_t tim_period_ns(GdTimer *t);
+
+/*
+ * The compare events (TIMER4 only: the ADC triggers): each channel's next
+ * time, from the current period's start; each event then sets the next one
+ * a period later itself (tim_compare), with no update events needed
+ */
 static void tim_schedule_compares(GdTimer *t)
 {
     if (t->n != 4) {
@@ -803,6 +819,15 @@ static void tim_schedule_compares(GdTimer *t)
     }
     for (int k = 0; k < 4; k++) {
         timer_del(t->cmp[k]);
+    }
+    if (!(t->reg[T_CTL0 / 4] & 1)) {
+        return;
+    }
+    tim_sync(t);
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t per = tim_period_ns(t);
+    int64_t start = t->next_at - per;
+    for (int k = 0; k < 4; k++) {
         if (!((t->reg[0x20 / 4] >> (4 * k)) & 1)) {
             continue; /* channel off */
         }
@@ -810,12 +835,13 @@ static void tim_schedule_compares(GdTimer *t)
         if (cv > t->reg[T_CAR / 4]) {
             continue;
         }
-        if (cv < t->cnt0) {
-            continue; /* already passed in this period */
+        uint64_t ticks = (uint64_t)cv * (t->reg[T_PSC / 4] + 1);
+        int64_t at = start + muldiv64(ticks, NANOSECONDS_PER_SECOND, TIMER_HZ);
+        if (at <= now) {
+            at += per; /* already passed in this period */
         }
-        uint64_t ticks = (uint64_t)(cv - t->cnt0) * (t->reg[T_PSC / 4] + 1);
-        t->cmp_at[k] = t->t0 + muldiv64(ticks, NANOSECONDS_PER_SECOND, TIMER_HZ);
-        timer_mod(t->cmp[k], t->cmp_at[k]);
+        t->cmp_at[k] = at;
+        timer_mod(t->cmp[k], at);
     }
 }
 
@@ -846,7 +872,7 @@ static void tim_rearm(GdTimer *t)
     uint64_t left = (uint64_t)t->reg[T_CAR / 4] + 1 - cnt;
     uint64_t ns = muldiv64(left * (t->reg[T_PSC / 4] + 1), NANOSECONDS_PER_SECOND, TIMER_HZ);
     t->next_at = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + MAX(ns, 1);
-    timer_mod(t->timer, t->next_at);
+    tim_arm(t);
 }
 
 static void tim_anchor(GdTimer *t, uint32_t cnt)
@@ -861,25 +887,59 @@ static void tim_update_irq(GdTimer *t)
     qemu_set_irq(t->irq, on);
 }
 
-static void tim_expired(void *opaque)
+/*
+ * The timer brought up to now, lazily: if a period has ended since, the
+ * motors run up to that instant on the old compare values, then the
+ * preloaded values load and the update flag sets, as at the period end on
+ * the chip. Every read of a timer (the firmware's, the bridges') does this
+ * first, so no event is needed at each period end (20 kHz per PWM timer,
+ * each a trip out of the core's translated code), only when the update
+ * interrupt is enabled (tim_arm). Later period ends change nothing more
+ * (no writes came between).
+ */
+static void tim_sync(GdTimer *t)
 {
-    GdTimer *t = opaque;
+    if (t->in_sync || !(t->reg[T_CTL0 / 4] & 1)) {
+        return;
+    }
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    if (now < t->next_at) {
+        return;
+    }
+    t->in_sync = true;
     int64_t at = t->next_at;
-    power_stage_tick(at);
-    tim_anchor(t, 0);
-    t->t0 = at; /* the exact period end, not when the callback ran */
+    power_stage_tick(at); /* the motors on the old duty up to the period end */
     tim_load_shadows(t);
     t->reg[T_INTF / 4] |= 1; /* UPIF */
     tim_update_irq(t);
-    uint64_t ns = tim_period_ns(t);
-    t->next_at = t->t0 + ns;
-    timer_mod(t->timer, t->next_at);
-    tim_schedule_compares(t);
+    int64_t per = tim_period_ns(t);
+    int64_t k = (now - at) / per; /* period ends since that changed nothing */
+    t->cnt0 = 0;
+    t->t0 = at + k * per;
+    t->next_at = t->t0 + per;
+    t->in_sync = false;
+}
+
+/* An event at the next period end only if the update interrupt is on */
+static void tim_arm(GdTimer *t)
+{
+    timer_del(t->timer);
+    if ((t->reg[T_CTL0 / 4] & 1) && (t->reg[T_DIE / 4] & 1)) {
+        timer_mod(t->timer, t->next_at);
+    }
+}
+
+static void tim_expired(void *opaque)
+{
+    GdTimer *t = opaque;
+    tim_sync(t);
+    tim_arm(t);
 }
 
 static uint64_t tim_read(void *opaque, hwaddr off, unsigned size)
 {
     GdTimer *t = opaque;
+    tim_sync(t);
     if (off == T_CNT) {
         return tim_cnt(t);
     }
@@ -898,6 +958,7 @@ static void tim_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
     if (off >= sizeof(t->reg)) {
         return;
     }
+    tim_sync(t);
     uint32_t cnt = tim_cnt(t);
     switch (off) {
     case T_INTF:
@@ -939,12 +1000,14 @@ static void tim_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
         t->cv_shadow[k] = val;
         if (!tim_cv_preloaded(t, k)) {
             t->reg[off / 4] = val;
+            tim_schedule_compares(t);
         }
         break;
     }
     case T_DIE:
         t->reg[off / 4] = val;
         tim_update_irq(t);
+        tim_arm(t);
         return;
     default:
         t->reg[off / 4] = val;
@@ -952,6 +1015,9 @@ static void tim_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
     /* compare, period, prescaler, mode, enable, output enable */
     if (off == T_CTL0 || (off >= 0x18 && off <= 0x44 && off != T_CNT)) {
         kiln_event(EV_TIMER_REG, t->n, off, val);
+    }
+    if (t->n == 4) {
+        tim_schedule_compares(t);
     }
 }
 
@@ -1040,6 +1106,7 @@ typedef struct { bool constant; int level; double h0, h1; } InputWave;
 static InputWave bridge_input(Motor *m, int k)
 {
     InputWave w = { .constant = true, .level = 0 };
+    tim_sync(&tim[m->tim]);
     GpioPort *g = &gpio[m->port];
     int pin = m->pin0 + k;
     unsigned mode = (g->moder >> (2 * pin)) & 3;
@@ -1447,6 +1514,22 @@ static int64_t adc_slot_ns(GdAdc *a, int len)
     return a->n == 2 ? ADC2_SEQ_NS / len : ADC_CONV_NS;
 }
 
+static void adc_regular_sample_now(GdAdc *a)
+{
+    a->reg_held[a->reg_k] = adc_convert(a, a->reg[(0x44 - 4 * a->reg_k) / 4] & 0x1f);
+    a->reg_k++;
+}
+
+static void adc_inserted_sample_now(GdAdc *a)
+{
+    int len = adc_inserted_len(a);
+    int chan = a->reg[A_ISQ0 / 4] & 0x1f;
+    if (len >= 2 && a->ins_k == 0) {
+        chan = (a->reg[A_ISQ1 / 4] >> 16) & 0x1f;
+    }
+    a->ins_held[a->ins_k++] = adc_convert(a, chan);
+}
+
 static void adc_regular_sample(void *opaque)
 {
     GdAdc *a = opaque;
@@ -1483,7 +1566,18 @@ static void adc_start_regular(GdAdc *a, int64_t at)
     a->reg[A_STAT / 4] |= ST_STRC;
     a->reg_at = at;
     a->reg_k = 0;
-    timer_mod(a->reg_samp, at + ADC_SAMPLE_NS);
+    if (a->n == 2) {
+        timer_mod(a->reg_samp, at + ADC_SAMPLE_NS); /* thermistors: slot by slot */
+    } else {
+        /*
+         * The sense channels: all held at the trigger (the chip holds each
+         * at its slot, 320 ns apart; at the trigger costs no exit per
+         * channel and stays inside the window the firmware samples in)
+         */
+        while (a->reg_k < len) {
+            adc_regular_sample_now(a);
+        }
+    }
     timer_mod(a->reg_done, at + adc_slot_ns(a, len) * len);
 }
 
@@ -1496,7 +1590,9 @@ static void adc_start_inserted(GdAdc *a, int64_t at)
     a->reg[A_STAT / 4] |= ST_STIC;
     a->ins_at = at;
     a->ins_k = 0;
-    timer_mod(a->ins_samp, at + ADC_SAMPLE_NS);
+    while (a->ins_k < len) {
+        adc_inserted_sample_now(a);
+    }
     timer_mod(a->ins_done, at + ADC_CONV_NS * len);
 }
 
@@ -1565,6 +1661,10 @@ static void tim_compare(void *opaque)
                       (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - at) / 1000, st);
     }
     last_at[k] = at;
+    /* the same instant next period (tim_schedule_compares redoes them all
+     * when TIMER4 is written) */
+    tim[4].cmp_at[k] = at + tim_period_ns(&tim[4]);
+    timer_mod(tim[4].cmp[k], tim[4].cmp_at[k]);
     power_stage_tick(at);
     for (int i = 0; i < 2; i++) {
         GdAdc *a = &adcs[i];
@@ -1700,7 +1800,8 @@ static int64_t vclock_virt0, vclock_host0; /* for the real-time cap */
  * interpolates between updates: kept short), the shortest sleep worth
  * taking at an idle jump, and the lead allowed to code that never idles.
  */
-#define VCLOCK_PERIOD_NS 20000
+#define VCLOCK_PERIOD_NS 20000      /* a host on the page (native klippy) */
+#define VCLOCK_PERIOD_BRIDGE_NS 1000000 /* the browser: the page reads it now and then */
 #define VCLOCK_MIN_SLEEP_NS 2000
 #define VCLOCK_BUSY_LEAD_NS 2000000
 
@@ -1811,6 +1912,9 @@ static void lockstep_park(int64_t now)
     }
     lockstep_attn_at = INT64_MAX;
     lockstep_arm();
+    if (bridge_rx_timer) {
+        timer_mod(bridge_rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    }
 }
 
 /*
@@ -1874,7 +1978,7 @@ static void vclock_update(void *opaque)
     if (lead > VCLOCK_BUSY_LEAD_NS && !vclock_is_free_run() && !lockstep_on()) {
         vclock_sleep_ns(lead);
     }
-    timer_mod(vclock_timer, v + VCLOCK_PERIOD_NS);
+    timer_mod(vclock_timer, v + (KB ? VCLOCK_PERIOD_BRIDGE_NS : VCLOCK_PERIOD_NS));
 }
 
 static void vclock_init(void)
@@ -1961,6 +2065,8 @@ static void kiln_c5_mainboard_init(MachineState *machine)
     qdev_prop_set_string(dev, "cpu-type", ARM_CPU_TYPE_NAME("cortex-m7"));
     /* the GD32H757's MPU has 16 regions (QEMU's Cortex-M7 default: 8) */
     qdev_prop_set_uint32(dev, "mpu-ns-regions", 16);
+    /* device I/O mid-block under icount (patch 0005): exact to a block */
+    icount_relaxed_io = !getenv("KILN_EXACT_IO");
     qdev_prop_set_uint32(dev, "init-svtor", FLASH_BASE);
     qdev_prop_set_uint32(dev, "init-nsvtor", FLASH_BASE);
     qdev_connect_clock_in(dev, "cpuclk", cpuclk);

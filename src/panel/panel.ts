@@ -466,13 +466,16 @@ export class Panel {
     this.refs.state.dataset.state = ready ? st : 'shutdown';
     const ex = s.extruder || {};
     const bed = s.heater_bed || {};
-    this.refs.barTemps.textContent = `Nozzle ${Number(ex.temperature ?? 0).toFixed(0)}°  Bed ${Number(bed.temperature ?? 0).toFixed(0)}°`;
+    // a heater the printer doesn't report (none configured): a dash, not 0°
+    const temp = (h: Record<string, unknown>, d: number) =>
+      h.temperature === undefined || h.temperature === null ? '–' : `${Number(h.temperature).toFixed(d)}°`;
+    this.refs.barTemps.textContent = `Nozzle ${temp(ex, 0)}  Bed ${temp(bed, 0)}`;
     for (const [key, h] of [['extruder', ex], ['heater_bed', bed]] as const) {
-      this.refs[`${key}Now`].textContent = `${Number(h.temperature ?? 0).toFixed(1)}°`;
+      this.refs[`${key}Now`].textContent = temp(h, 1);
       const target = Number(h.target ?? 0);
       this.refs[`${key}Target`].textContent = target > 0 ? `→ ${target.toFixed(0)}°` : 'off';
       this.refs[`${key}Power`].style.width = `${Math.round(Number(h.power ?? 0) * 100)}%`;
-      this.refs[`${key}HeatNow`].textContent = `${Number(h.temperature ?? 0).toFixed(1)}°`;
+      this.refs[`${key}HeatNow`].textContent = temp(h, 1);
       this.refs[`${key}HeatTarget`].textContent = target > 0 ? `${target.toFixed(0)}°` : 'Off';
     }
     // job

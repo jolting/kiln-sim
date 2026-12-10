@@ -67,14 +67,14 @@ export class EmulatedPrinter {
   }
 
   // CoreXY: stepper_x is motor A (a = x + y), stepper_y motor B
-  // (b = x - y). A positive step turns an emulated motor negative;
-  // stepper_y's dir_pin is inverted in the config (!motor1_dir), so B
-  // turns positive for a positive b
+  // (b = x - y). Measured on the emulated motors: A turns positive for a
+  // positive a; B negative for a positive b (stepper_y's dir_pin is
+  // inverted in the config, !motor1_dir); Z positive for up
   livePosition(): Vec4 {
     const rd = this.profile.rotationDistance;
-    const a = (-this.angles[0] / TAU) * rd.ab;
-    const b = (this.angles[1] / TAU) * rd.ab;
-    const z = (-this.angles[2] / TAU) * rd.z;
+    const a = (this.angles[0] / TAU) * rd.ab;
+    const b = (-this.angles[1] / TAU) * rd.ab;
+    const z = (this.angles[2] / TAU) * rd.z;
     return [this.origin[0] + (a + b) / 2, this.origin[1] + (a - b) / 2, this.origin[2] + z, 0];
   }
 
@@ -119,6 +119,11 @@ export class KlippyTransport implements Transport {
 
   /** A status from klippy: all the objects it publishes */
   push(st: Status): void {
+    // The emulated printer has the bed's thermistor on the main board but
+    // no heater (that's the heater board): the panel's bed is the sensor,
+    // never heating; no extruder board, so no nozzle
+    const bedSensor = st['temperature_sensor bed'];
+    if (bedSensor) st = { ...st, heater_bed: { temperature: bedSensor.temperature, target: 0, power: 0 } };
     const changed: Status = {};
     for (const [name, obj] of Object.entries(st)) {
       if (JSON.stringify(this.last[name]) !== JSON.stringify(obj)) changed[name] = obj;
