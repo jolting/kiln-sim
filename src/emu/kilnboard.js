@@ -22,11 +22,12 @@ export class KilnBoard {
    * @param {Uint8Array} o.firmware  the image (.bin) to boot
    * @param {number} [o.flags]  FREE_RUN, LOCKSTEP
    * @param {(s: string) => void} [o.log]
+   * @param {string} [o.machine]  QEMU's machine: kiln-c5-mainboard (default), kiln-c5-heaterboard, kiln-c5-eboard
    */
-  static async boot({ factory, instantiate, firmware, flags = 0, log = () => {} }) {
+  static async boot({ factory, instantiate, firmware, flags = 0, log = () => {}, machine = 'kiln-c5-mainboard' }) {
     let memory;
     const M = await factory({
-      arguments: ['-M', 'kiln-c5-mainboard', '-kernel', '/fw.bin', '-display', 'none',
+      arguments: ['-M', machine, '-kernel', '/fw.bin', '-display', 'none',
                   '-icount', 'shift=0,sleep=off', '-d', 'guest_errors',
                   '-monitor', 'none', '-serial', 'null'],
       instantiateWasm(imports, done) {

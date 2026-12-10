@@ -113,7 +113,7 @@ function updateEmuReadout(e: EmulatedPrinter): void {
   const state = emuStage || String(st?.state ?? 'starting');
   const turns = e.angles.map((a) => a / (Math.PI * 2));
   readout.innerHTML = `
-    <div><span>Firmware</span><b>stage B, emulated</b><small>${state}</small></div>
+    <div><span>Firmware</span><b>3 MCUs, emulated</b><small>${state}</small></div>
     <div><span>Motor A</span><b>${turns[0].toFixed(3)} rev</b></div>
     <div><span>Motor B</span><b>${turns[1].toFixed(3)} rev</b></div>
     <div><span>Motor Z</span><b>${turns[2].toFixed(3)} rev</b></div>
@@ -197,6 +197,10 @@ if (emulated && emu && klippy) {
   const log = (s: string) => console.log('[klippy]', s);
   startSession({
     image: '/fw/mainboard-stageb.bin',
+    boards: [
+      { machine: 'kiln-c5-heaterboard', image: '/fw/heaterboard.bin', path: '/dev/kiln-heater' },
+      { machine: 'kiln-c5-eboard', image: '/fw/eboard.bin', path: '/dev/kiln-eboard' },
+    ],
     config: '/config/c5-stage-b.cfg',
     realTime: speed === 1,
     onStage: (s) => { emuStage = s; if (s) klippy.console(s, 'response'); },

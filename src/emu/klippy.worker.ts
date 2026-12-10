@@ -10,7 +10,7 @@ import { KilnBoard } from './kilnboard.js';
 import { setupKlippyHost } from './klippyhost.js';
 
 export type ToWorker =
-  | { kind: 'start'; memory: WebAssembly.Memory; base: number; config: string; realTime: boolean; origin: string }
+  | { kind: 'start'; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; realTime: boolean; origin: string }
   | { kind: 'gcode'; line: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'realTime'; on: boolean };
@@ -27,7 +27,7 @@ let host: { gcode(l: string): void; run(c: string): Promise<unknown> } | null = 
 const pending: string[] = [];
 let realTime = true;
 let base = { wall: 0, emu: 0 };
-let board: KilnBoard | null = null;
+let board: KilnBoard | null = null; // the main board (its clock for the pace)
 // G-code files for klippy's virtual_sdcard (py/config: path /gcodes)
 let pyFS: { mkdirTree(p: string): void; writeFile(p: string, d: string): void } | null = null;
 const pendingFiles: { name: string; text: string }[] = [];
@@ -38,7 +38,8 @@ function writeFile(name: string, text: string) {
 }
 
 async function start(m: Extract<ToWorker, { kind: 'start' }>) {
-  board = new KilnBoard(m.memory, m.base);
+  const boards = m.boards.map((b) => ({ board: new KilnBoard(b.memory, b.base), path: b.path }));
+  board = boards[0].board;
   realTime = m.realTime;
   post({ kind: 'stage', text: 'Loading Python and klippy…' });
   const pyodideUrl = new URL('/pyodide/', m.origin).href;
@@ -58,7 +59,7 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
     if (wait > 1) await new Promise((r) => setTimeout(r, Math.min(wait, 1000)));
   };
   host = await setupKlippyHost({
-    py, board: b, files: {}, pace,
+    py, boards, files: {}, pace,
     onResponse: (text: string) => post({ kind: 'response', text }),
     onStatus: (status: Record<string, Record<string, unknown>>) => post({ kind: 'status', status }),
   });
