@@ -12,7 +12,7 @@ On the processor clock the next edge is the next cycle, before any later
 instruction can write SYST_RVR, and QEMU doesn't model edges within a
 period: so when the timer is enabled on the processor clock, reload at
 once. Disabled, or on the external reference clock (whose next edge can
-be many cycles away), keep the current behaviour: the counter reads 0
+be many cycles away), keep the current behavior: the counter reads 0
 and the reload at the next edge takes SYST_RVR as it is then.
 
 Add a qtest (mps2-an385) for the one-shot idiom (twice, the second time

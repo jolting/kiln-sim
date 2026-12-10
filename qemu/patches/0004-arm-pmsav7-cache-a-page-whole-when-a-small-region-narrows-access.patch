@@ -1,28 +1,41 @@
-arm pmsav7: cache a page whole when a small region in it only narrows access
+From: Hunter Laux
+Subject: [PATCH] target/arm: PMSAv7: cache a page whole when a small region
+ in it only narrows access
 
-QEMU made a page uncacheable whenever a higher-priority MPU region
-overlapped it without covering the address, so every access to that page
-walked the MPU. The Creator 5 stage B firmware puts its 64-byte motor DMA
-buffer in an execute-never region (Kiln patch 0015) in the page with the
-motor control's hottest variables: hundreds of millions of walks. Now the
-page is cached whole with the permissions every region in it grants (the
-intersection), when that is enough for the access; else as before.
+get_phys_addr_pmsav7() makes a page uncacheable (lg_page_size 0)
+whenever a higher-priority MPU region overlaps it without covering the
+address, so every access to that page walks the MPU. Firmware that puts
+a small execute-never DMA buffer in the same page as its hottest SRAM
+variables makes every one of those accesses a walk: hundreds of
+millions of walks on a Cortex-M7 running a 20 kHz control loop.
 
-diff --git a/target/arm/ptw.c b/target/arm/ptw.c
-index 6671aba..ab1b223 100644
+Instead, cache the page whole with the permissions that every region in
+it grants (the intersection of the matched region's, or the background
+region's, and the overlapping regions'), when that is enough for the
+access being checked. That is never more permissive than the hardware:
+an access needing more (executing from the execute-never buffer) misses
+the TLB, walks the MPU, and finds the intersection isn't enough, so the
+page is uncacheable for it, as before. More than 16 overlapping regions
+(Cortex-R can have 24 or 32), or a lookup with no access to check
+(in_prot_check 0, a debug lookup), keep the current behavior.
+
+The AP/XN decoding moves to pmsav7_region_prot(), which logs a reserved
+AP value only for the region the access hits.
+
 --- a/target/arm/ptw.c
 +++ b/target/arm/ptw.c
-@@ -2712,6 +2712,82 @@ static bool pmsav7_use_background_region(ARMCPU *cpu, ARMMMUIdx mmu_idx,
+@@ -2712,6 +2712,87 @@
      return regime_sctlr(env, mmu_idx) & SCTLR_BR;
  }
  
 +/*
-+ * The access a PMSAv7 region grants (PAGE_*), from its AP and XN bits: the
-+ * MPU hit path below, and (Kiln simulator) the permissions of regions that
-+ * share a page with it
++ * The access a PMSAv7 region grants (PAGE_*), from its AP and XN bits: for
++ * the region an address hits, and for the other regions that share its
++ * page. @log_bad_ap: log a reserved AP value (only for the region the
++ * access actually hits, not for the others in its page).
 + */
 +static int pmsav7_region_prot(CPUARMState *env, int n, uint32_t address,
-+                              bool is_user)
++                              bool is_user, bool log_bad_ap)
 +{
 +    int prot = 0;
 +    uint32_t ap = extract32(env->pmsav7.dracr[n], 8, 3);
@@ -54,9 +67,11 @@ index 6671aba..ab1b223 100644
 +            }
 +            /* fall through */
 +        default:
-+            qemu_log_mask(LOG_GUEST_ERROR,
-+                          "DRACR[%d]: Bad value for AP bits: 0x%"
-+                          PRIx32 "\n", n, ap);
++            if (log_bad_ap) {
++                qemu_log_mask(LOG_GUEST_ERROR,
++                              "DRACR[%d]: Bad value for AP bits: 0x%"
++                              PRIx32 "\n", n, ap);
++            }
 +        }
 +    } else { /* Priv. mode AP bits decoding */
 +        switch (ap) {
@@ -79,9 +94,11 @@ index 6671aba..ab1b223 100644
 +            }
 +            /* fall through */
 +        default:
-+            qemu_log_mask(LOG_GUEST_ERROR,
-+                          "DRACR[%d]: Bad value for AP bits: 0x%"
-+                          PRIx32 "\n", n, ap);
++            if (log_bad_ap) {
++                qemu_log_mask(LOG_GUEST_ERROR,
++                              "DRACR[%d]: Bad value for AP bits: 0x%"
++                              PRIx32 "\n", n, ap);
++            }
 +        }
 +    }
 +
@@ -95,15 +112,15 @@ index 6671aba..ab1b223 100644
  static bool get_phys_addr_pmsav7(CPUARMState *env,
                                   S1Translate *ptw,
                                   uint32_t address,
-@@ -2741,6 +2817,15 @@ static bool get_phys_addr_pmsav7(CPUARMState *env,
+@@ -2741,6 +2822,15 @@
           */
          get_phys_addr_pmsav7_default(env, mmu_idx, address, &result->f.prot);
      } else { /* MPU enabled */
 +        /*
-+         * Kiln simulator: higher-priority regions that share this page but
-+         * don't cover the address. QEMU used to make such a page
-+         * uncacheable (every access a walk); instead the page is cached
-+         * whole with the permissions all of it grants (below).
++         * Higher-priority regions that share this page but don't cover
++         * the address: rather than making the page uncacheable (every
++         * access a walk), it may be cached whole with the permissions all
++         * of it grants (below).
 +         */
 +        int overlap[16];
 +        int n_overlap = 0;
@@ -111,7 +128,7 @@ index 6671aba..ab1b223 100644
          for (n = (int)cpu->pmsav7_dregion - 1; n >= 0; n--) {
              /* region search */
              uint32_t base = env->pmsav7.drbar[n];
-@@ -2781,7 +2866,11 @@ static bool get_phys_addr_pmsav7(CPUARMState *env,
+@@ -2781,7 +2871,11 @@
                  if (ranges_overlap(base, rmask,
                                     address & TARGET_PAGE_MASK,
                                     TARGET_PAGE_SIZE)) {
@@ -124,7 +141,7 @@ index 6671aba..ab1b223 100644
                  }
                  continue;
              }
-@@ -2833,69 +2922,27 @@ static bool get_phys_addr_pmsav7(CPUARMState *env,
+@@ -2833,69 +2927,31 @@
              get_phys_addr_pmsav7_default(env, mmu_idx, address,
                                           &result->f.prot);
          } else { /* a MPU hit! */
@@ -135,9 +152,7 @@ index 6671aba..ab1b223 100644
 -                /* System space is always execute never */
 -                xn = 1;
 -            }
-+            result->f.prot = pmsav7_region_prot(env, n, address, is_user);
-+        }
- 
+-
 -            if (is_user) { /* User mode AP bit decoding */
 -                switch (ap) {
 -                case 0:
@@ -188,25 +203,32 @@ index 6671aba..ab1b223 100644
 -                                  "DRACR[%d]: Bad value for AP bits: 0x%"
 -                                  PRIx32 "\n", n, ap);
 -                }
+-            }
++            result->f.prot = pmsav7_region_prot(env, n, address, is_user, true);
++        }
+ 
+-            /* execute never */
+-            if (xn) {
+-                result->f.prot &= ~PAGE_EXEC;
 +        /*
-+         * Kiln simulator: the page cached whole with what every region in
-+         * it grants (the background or the matched region for the rest of
-+         * the page), if that is enough for this access; else uncacheable,
-+         * as before. E.g. a small execute-never DMA buffer in a page of
-+         * executable SRAM: the page is cached read/write.
++         * Cache the page whole with what every region in it grants (the
++         * background or the matched region for the rest of the page), if
++         * that is enough for this access; else make it uncacheable. E.g.
++         * a small execute-never DMA buffer in a page of executable SRAM:
++         * the page is cached read/write, and an instruction fetch from it
++         * misses the TLB and walks the MPU. A lookup with no access to
++         * check (in_prot_check 0, a debug lookup) reports the address's
++         * own permissions, uncached.
 +         */
 +        if (overlap_spill) {
 +            result->f.lg_page_size = 0;
 +        } else if (n_overlap) {
 +            int keep = result->f.prot;
 +            for (int k = 0; k < n_overlap; k++) {
-+                keep &= pmsav7_region_prot(env, overlap[k], address, is_user);
-             }
--
--            /* execute never */
--            if (xn) {
--                result->f.prot &= ~PAGE_EXEC;
-+            if ((ptw->in_prot_check & ~keep) == 0) {
++                keep &= pmsav7_region_prot(env, overlap[k], address, is_user,
++                                           false);
++            }
++            if (ptw->in_prot_check && (ptw->in_prot_check & ~keep) == 0) {
 +                result->f.prot = keep;
 +            } else {
 +                result->f.lg_page_size = 0;

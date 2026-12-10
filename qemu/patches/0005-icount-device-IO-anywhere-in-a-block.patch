@@ -5,7 +5,10 @@ block; elsewhere it exits (a longjmp) and retranslates the block, every
 time the block runs. In the Emscripten build each longjmp is a JS
 exception. With icount_relaxed_io (a machine opts in) the access happens
 where it is and the clock reads as if the whole block had run: at most a
-block early, still deterministic.
+block early. Repeatable run to run for one build, but not exact icount:
+it doesn't support record/replay, and an interrupt a device access
+raises is taken at the end of the block, not before the next
+instruction. A local trade-off for the simulator, not for upstream.
 
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
 index dc83f3b..c2a6c6b 100644
@@ -61,11 +64,9 @@ index d0f7b41..253dd42 100644
          && (mask & ~old_mask) != 0) {
          cpu_abort(cpu, "Raised interrupt while not in I/O function");
      }
-diff --git a/include/exec/icount.h b/include/exec/icount.h
-index 7a26b40..0bbabeb 100644
 --- a/include/exec/icount.h
 +++ b/include/exec/icount.h
-@@ -24,6 +24,16 @@ typedef enum {
+@@ -24,6 +24,19 @@
  
  #ifdef CONFIG_TCG
  extern ICountMode use_icount;
@@ -76,7 +77,10 @@ index 7a26b40..0bbabeb 100644
 + * retranslates the block, every time it runs: a longjmp each, expensive in
 + * the browser build); relaxed, the access happens where it is and the
 + * clock reads as if the whole block had run (at most a block's
-+ * instructions early, still deterministic). A machine opts in.
++ * instructions early). Repeatable run to run for one build, but not
++ * exact icount: no record/replay, and an interrupt a device access raises
++ * is taken at the end of the block, not before the next instruction
++ * (KILN_EXACT_IO=1 turns this off). A machine opts in.
 + */
 +extern bool icount_relaxed_io;
  #define icount_enabled() (use_icount)

@@ -1,63 +1,77 @@
-icount: wake only the AioContexts that have a virtual timer due
+From: Hunter Laux
+Subject: [PATCH] icount: wake only the AioContexts with a virtual timer due
 
-With icount, the round-robin vCPU thread runs QEMU_CLOCK_VIRTUAL timers
-itself, but first notified every timer list on the clock, which writes
-the main AioContext event notifier on every deadline. In the Emscripten
-build each such write is proxied to the browser main thread, and that
-kept the emulated board at a few percent of real time. Notify only lists
-other than the main loop's that have an expired timer.
+With icount, the round-robin vCPU thread runs the main loop's
+QEMU_CLOCK_VIRTUAL timers itself, but first notified every timer list
+on the clock (qemu_clock_notify()), which writes each AioContext's
+event notifier, the main loop's included, on every deadline. Natively
+that is a wasted write per deadline; in the Emscripten build each one
+is proxied to the browser's main thread, and that kept a Cortex-M
+board with a fast timer at a few percent of real time.
 
-diff --git a/accel/tcg/tcg-accel-ops-icount.c b/accel/tcg/tcg-accel-ops-icount.c
-index d0f7b41..f0522ed 100644
+Add qemu_clock_notify_expired(), which notifies only the lists with an
+expired timer, except one the caller names, and use it with the main
+loop's list (whose timers the vCPU thread runs next).
+
+Lists with no timer due don't need the wakeup: under icount the virtual
+clock doesn't follow host time, so another AioContext only has work
+once one of its timers has expired, and a timer armed for an earlier
+deadline already notifies its own list (timerlist_rearm()).
+
+Tested: tests/unit/test-aio, test-aio-multithread, test-thread-pool and
+the Arm timer qtests pass; Klipper firmware on a Cortex-M7 machine
+under icount (shift=0, wasm build) runs its moves as before.
+
 --- a/accel/tcg/tcg-accel-ops-icount.c
 +++ b/accel/tcg/tcg-accel-ops-icount.c
-@@ -68,8 +68,8 @@ static int64_t icount_get_limit(void)
+@@ -68,8 +68,12 @@
  
  static void icount_notify_aio_contexts(void)
  {
 -    /* Wake up other AioContexts.  */
 -    qemu_clock_notify(QEMU_CLOCK_VIRTUAL);
-+    /* Wake up other AioContexts that have a timer due.  */
-+    qemu_clock_notify_expired(QEMU_CLOCK_VIRTUAL);
++    /*
++     * Wake up other AioContexts that have a timer due; the main loop's
++     * timers are run right here.
++     */
++    qemu_clock_notify_expired(QEMU_CLOCK_VIRTUAL,
++                              main_loop_tlg.tl[QEMU_CLOCK_VIRTUAL]);
      qemu_clock_run_timers(QEMU_CLOCK_VIRTUAL);
  }
  
-diff --git a/include/qemu/timer.h b/include/qemu/timer.h
-index 9a62ac8..c651aad 100644
 --- a/include/qemu/timer.h
 +++ b/include/qemu/timer.h
-@@ -200,6 +200,10 @@ int64_t qemu_clock_deadline_ns_all(QEMUClockType type, int attr_mask);
-  */
+@@ -201,6 +201,17 @@
  void qemu_clock_notify(QEMUClockType type);
  
-+/* As qemu_clock_notify, for the lists with an expired timer, but not
-+ * the main loop's */
-+void qemu_clock_notify_expired(QEMUClockType type);
-+
  /**
++ * qemu_clock_notify_expired:
++ * @type: the clock type
++ * @except: a timer list to leave out, or NULL
++ *
++ * Call the notifier callback of each timer list linked to the clock
++ * that has an expired timer, except @except. Unlike qemu_clock_notify(),
++ * a list with no timer due isn't woken.
++ */
++void qemu_clock_notify_expired(QEMUClockType type, QEMUTimerList *except);
++
++/**
   * qemu_clock_enable:
   * @type: the clock type
-diff --git a/util/qemu-timer.c b/util/qemu-timer.c
-index d93a020..076481f 100644
+  * @enabled: true to enable, false to disable
 --- a/util/qemu-timer.c
 +++ b/util/qemu-timer.c
-@@ -149,6 +149,24 @@ void qemu_clock_notify(QEMUClockType type)
+@@ -149,6 +149,18 @@
      }
  }
  
-+/*
-+ * Notify only the timer lists that have an expired timer, leaving out the
-+ * main loop's list: icount's vCPU thread runs that one itself. Waking
-+ * every AioContext on every deadline costs an event-notifier write each
-+ * time, which is expensive where writes are proxied (Emscripten).
-+ */
-+void qemu_clock_notify_expired(QEMUClockType type)
++void qemu_clock_notify_expired(QEMUClockType type, QEMUTimerList *except)
 +{
 +    QEMUTimerList *timer_list;
 +    QEMUClock *clock = qemu_clock_ptr(type);
++
 +    QLIST_FOREACH(timer_list, &clock->timerlists, list) {
-+        if (timer_list != main_loop_tlg.tl[type] &&
-+            timerlist_expired(timer_list)) {
++        if (timer_list != except && timerlist_expired(timer_list)) {
 +            timerlist_notify(timer_list);
 +        }
 +    }
