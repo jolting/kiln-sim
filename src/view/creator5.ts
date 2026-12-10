@@ -238,8 +238,8 @@ export class Creator5Model {
     // the closed panels: -Y and +Y (the back wall); -X is plexiglass
     b.box(M.body, X0, X1, OYf, Yf, BASE, LOW - 16);
     b.box(M.body, X0, X1, Yb, OYb, BASE, LOW - 16);
-    // exhaust fan grille on the -Y panel, upper right as you face it
-    b.box(M.black, X1 - 150, X1 - 40, OYf - 2, OYf, LOW - 150, LOW - 40);
+    // the -Y panel's exterior intake (the duct inside, buildChamber)
+    for (let h = BASE + 50; h < BASE + 130; h += 12) b.box(M.black, X1 - 160, X1 - 50, OYf - 2, OYf, h, h + 6);
     // +X: stiles around the door, the one under the screen (+Y) wider
     b.box(M.body, OX1 - 4, OX1, OYf, Yf + 6, BASE, LOW - band);
     b.box(M.body, OX1 - 4, OX1, Yb - 30, OYb, BASE, LOW - band);
@@ -293,7 +293,7 @@ export class Creator5Model {
     g.into(this.root, 10);
   }
 
-  // Inside the chamber: light, auxiliary fan, air filter, exhaust fan, floor
+  // Inside the chamber: light, the -Y panel's duct and fan, floor
   private buildChamber(): void {
     const { X0, X1, Yf, Yb, BASE, LOW, M } = this;
     const b = new Batch();
@@ -301,26 +301,31 @@ export class Creator5Model {
     // chamber light: a bar along the top of the door side
     const light = mat(0xffffff, { emissive: new THREE.Color(0xeaf2ff), emissiveIntensity: 1.2 });
     b.box(light, X1 - 8, X1 - 2, Yf + 30, Yb - 50, LOW - 54, LOW - 48);
-    // air filter and auxiliary cooling fan on the closed -Y panel, left of
-    // the exhaust fan
-    b.box(M.black, X0 + 30, X0 + 120, Yf, Yf + 6, BASE + 130, BASE + 230);
-    b.box(M.bodyDark, X0 + 34, X0 + 116, Yf + 6, Yf + 8, BASE + 134, BASE + 226);
-    b.box(M.black, X0 + 150, X0 + 230, Yf, Yf + 26, LOW - 80, LOW - 20);
-    // the chamber exhaust fan housing on the -Y panel
-    b.box(M.black, X1 - 150, X1 - 40, Yf, Yf + 10, LOW - 150, LOW - 40);
+    // ductwork on the closed -Y panel, between the lead screws: a fan
+    // draws from the interior intake low down (and the exterior intake)
+    // and blows out of a slot across the chamber at the bed's top level
+    const [px0] = this.profile.min;
+    const [px1] = this.profile.max;
+    const dx0 = px0 + 50;
+    const dx1 = px1 - 50;
+    const top = this.nozzleY + 10;
+    b.box(M.bodyDark, dx0, dx1, Yf, Yf + 22, BASE + 30, top);
+    b.box(M.black, dx0 + 20, dx1 - 20, Yf + 22, Yf + 24, top - 26, top - 12); // outlet
+    for (let h = BASE + 45; h < BASE + 125; h += 10) {
+      b.box(M.black, (dx0 + dx1) / 2 - 60, (dx0 + dx1) / 2 + 60, Yf + 22, Yf + 24, h, h + 5); // intake
+    }
     b.into(this.root);
     const lamp = new THREE.PointLight(0xf2f6ff, 0.55, 0, 0);
     lamp.position.set(X1 - 40, LOW - 70, -(Yf + Yb) / 2);
     this.root.add(lamp);
-    // spinning fans: auxiliary and exhaust, both on the -Y panel (axis Y)
-    const aux = makeFan(24, M.black, M.fanBlade);
-    aux.fan.rotation.x = Math.PI / 2;
-    aux.fan.position.set(X0 + 190, LOW - 50, -(Yf + 28));
-    const ex = makeFan(42, M.black, M.fanBlade);
+    // the duct's fan, behind the interior intake
+    const [qx0] = this.profile.min;
+    const [qx1] = this.profile.max;
+    const ex = makeFan(38, M.black, M.fanBlade);
     ex.fan.rotation.x = Math.PI / 2;
-    ex.fan.position.set(X1 - 95, LOW - 95, -(Yf + 12));
-    this.root.add(aux.fan, ex.fan);
-    this.chamberFans.push(aux.rotor, ex.rotor);
+    ex.fan.position.set((qx0 + qx1) / 2, BASE + 85, -(Yf + 26));
+    this.root.add(ex.fan);
+    this.chamberFans.push(ex.rotor);
   }
 
   // The three lead screws (Flashforge's top view): two against the closed
