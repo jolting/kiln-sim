@@ -124,9 +124,21 @@ ninja qemu-system-arm
 qemu/run_c5.sh <kiln>/firmware/builds/creator5/<version>/mainboard.bin
 ```
 
+Also modeled: GPIO ports A-K (modes, outputs, inputs the host sets),
+TIMER0-7 (counting on the emulated clock, update interrupts, PWM
+registers reported), the free watchdog (a reset when it isn't fed, with
+RCU_RSTSCK's flag; RAM keeps its contents over a reset, as on the chip).
+With `-chardev socket,id=kiln,path=SOCK,server=on,wait=on` the machine
+streams pin and timer events and takes input levels;
+`qemu/kiln_board.py SOCK` is the host side.
+
 So far: stage A's and stage B's images boot and identify to a real klippy
 (gd32h757zg, 600 MHz); stage A configures, runs its timers (SET_PIN,
-periodic stats) and stays up. Timing: QEMU's instruction counting is
+periodic stats) and stays up; SET_PIN on PB5 comes out as level events at
+the scheduled times; at boot the motor pins become low outputs
+(creator5_stage_off); the bench image's debug_test_hang ends in a free
+watchdog reset, RCU_RSTSCK 0x0c000003 at power-on, 0x20000003 after it, as
+read on the printer after its hangs. Timing: QEMU's instruction counting is
 slower than a real 600 MHz M7 when the firmware is busy, so with a native
 klippy the clock is kept near wall time (`shift=auto`; klippy measures it
 at about 640 MHz). Exact instruction time comes when klippy runs on the
